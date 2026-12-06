@@ -10,6 +10,7 @@ dependencies = [
     "numpy",
     "math-verify>=0.7",    # answer equivalence checking for eval
     "wandb>=0.31.0",
+    "matplotlib>=3.10.9",
 ]
 
 [tool.uv]

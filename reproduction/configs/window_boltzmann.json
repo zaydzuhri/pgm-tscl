@@ -1,0 +1,10 @@
+{
+  "teacher": "window",
+  "teacher_kwargs": {
+    "policy": "boltzmann",
+    "use_abs": false,
+    "alpha": 1.0,
+    "tau": 0.0004,
+    "K": 10
+  }
+}

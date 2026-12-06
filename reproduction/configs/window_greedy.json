@@ -1,0 +1,10 @@
+{
+  "teacher": "window",
+  "teacher_kwargs": {
+    "policy": "greedy",
+    "use_abs": false,
+    "alpha": 1.0,
+    "epsilon": 0.1,
+    "K": 10
+  }
+}

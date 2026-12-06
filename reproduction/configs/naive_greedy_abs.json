@@ -1,0 +1,10 @@
+{
+  "teacher": "naive",
+  "teacher_kwargs": {
+    "policy": "greedy",
+    "use_abs": true,
+    "alpha": 0.1,
+    "epsilon": 0.1,
+    "K": 10
+  }
+}

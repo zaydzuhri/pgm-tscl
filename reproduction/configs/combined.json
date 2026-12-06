@@ -1,0 +1,6 @@
+{
+  "teacher": "manual",
+  "teacher_kwargs": {
+    "curriculum": "combined"
+  }
+}
