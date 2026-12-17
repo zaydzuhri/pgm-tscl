@@ -351,3 +351,127 @@ class LinearGaussianTeacher:
         if not self.discounting:
             fields.update(q_b=self.gain_drift_variance)
         return fields
+
+
+class ProblemRegressionTeacher:
+    """Per-problem teacher for GRPO: each of the N train problems is its own task, and the teacher predicts every
+    problem's success rate, including problems it has never seen, from problem features.
+
+    Hierarchical linear-Gaussian model (a Bayesian linear regression whose weights drift over training):
+        p_{i,t} = x_i^T w_t + b_i                    success rate of problem i at round t
+        w_{t+1} = w_t + eta_t,  eta_t ~ N(0, q^2 I)  the student changes, so the regression drifts
+        b_i ~ N(0, tau^2)                            problem i's own deviation, not explained by its features
+        b_i <- b_i + delta_i, delta_i ~ N(self_effect, self_effect_std^2) after each round problem i is trained on
+                                                     (the action effect: training on a problem raises its success rate)
+        y_{i,t} = p_{i,t} + e_{i,t}                  observed success rate of n answers, e ~ N(0, p (1 - p) / n)
+    x_i: an intercept, level x subject indicators and standardized extra features (`features_path`).
+
+    Inference: exact Kalman filtering for w (dimension d). Each observed b_i has its own Gaussian posterior,
+    updated from the residual y - x^T w; the posterior correlation between w and the b_i is ignored.
+    Action: the probability of problem i is proportional to its posterior expected learnability
+    E[p_i (1 - p_i)] = mu_i (1 - mu_i) - sigma_i^2 (mu_i, sigma_i^2: predictive mean and variance), raised to
+    `power` (1 = proportional; larger concentrates on the most informative problems), mixed with `floor`.
+    The first `warmup_rounds` rounds are uniform.
+    """
+    needs_scores = True
+    uses_score_variances = True
+
+    def __init__(self, num_tasks, bucket_sizes=None, seed=0, features_path="", extra_features=("lengths",),
+                 pca_dims=0, prior_weight_std=0.3, weight_drift_std=0.01, problem_std=0.3, self_effect=0.05,
+                 self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, **unused_kwargs):
+        if unused_kwargs:
+            raise TypeError(f"ProblemRegressionTeacher got unknown kwargs: {sorted(unused_kwargs)}")
+        features = np.load(os.path.expandvars(features_path))
+        assert len(features["level"]) == num_tasks, "the features must be for the same problems, in the same order"
+        N = num_tasks
+        cells = [f"{level}|{subject}" for level, subject in zip(features["level"], features["subject"])]
+        cell_names = sorted(set(cells))
+        columns = [np.ones((N, 1)), (np.array(cells)[:, None] == np.array(cell_names)[None, :]).astype(np.float64)]
+        extras = []
+        if "lengths" in extra_features:
+            extras += [np.log(features["prompt_tokens"]), np.log(features["solution_tokens"])]
+        if "solution_loss" in extra_features:
+            extras.append(features["solution_loss"])
+        if extras:
+            extras = np.stack(extras, axis=1).astype(np.float64)
+            columns.append((extras - extras.mean(0)) / extras.std(0))
+        if pca_dims:
+            embedding = features["embedding"].astype(np.float64)
+            centered = embedding - embedding.mean(0)
+            _, _, right_vectors = np.linalg.svd(centered, full_matrices=False)
+            projected = centered @ right_vectors[:pca_dims].T
+            columns.append(projected / projected.std(0))
+        self.features = np.hstack(columns)                                    # (N, d) x_i
+        d = self.features.shape[1]
+        self.num_tasks = N
+        self.random_generator = np.random.default_rng(seed)
+        self.weight_mean = np.zeros(d)                                        # (d,) posterior mean of w
+        self.weight_mean[0] = 0.5                                             # the intercept starts at p = 0.5
+        self.weight_covariance = prior_weight_std ** 2 * np.eye(d)            # (d, d)
+        self.weight_drift_variance = weight_drift_std ** 2
+        self.problem_variance = problem_std ** 2                              # tau^2
+        self.problem_mean = np.zeros(N)                                       # (N,) posterior mean of b_i
+        self.problem_posterior_variance = np.full(N, self.problem_variance)   # (N,) posterior variance of b_i
+        self.self_effect = self_effect
+        self.self_effect_variance = self_effect_std ** 2
+        self.power = power
+        self.floor = floor
+        self.warmup_rounds = warmup_rounds
+        self.round = 0
+        self.observed_problems = 0
+
+    def predict(self):
+        """Predictive mean and variance of every problem's success rate at the next round."""
+        mean = self.features @ self.weight_mean + self.problem_mean                                  # (N,)
+        weight_variance = np.einsum("nd,de,ne->n", self.features, self.weight_covariance, self.features)  # (N,)
+        return mean, weight_variance + self.problem_posterior_variance
+
+    def update(self, scores, score_variances=None, **unused):
+        scores = np.asarray(scores, dtype=np.float64)
+        # Predict: the weights drift.
+        self.weight_covariance = self.weight_covariance + self.weight_drift_variance * np.eye(len(self.weight_mean))
+        observed = np.flatnonzero(~np.isnan(scores))
+        if len(observed) == 0:
+            return
+        self.observed_problems += len(observed)
+        X = self.features[observed]                                                                 # (m, d)
+        noise = np.asarray(score_variances, dtype=np.float64)[observed]                            # (m,) binomial
+        # Update w from y - b_hat, with b_i's remaining uncertainty and the binomial noise as observation noise.
+        targets = scores[observed] - self.problem_mean[observed]                                    # (m,)
+        observation_variance = self.problem_posterior_variance[observed] + noise                    # (m,)
+        innovation_covariance = X @ self.weight_covariance @ X.T + np.diag(observation_variance)   # (m, m)
+        gain = np.linalg.solve(innovation_covariance, X @ self.weight_covariance).T                 # (d, m)
+        self.weight_mean = self.weight_mean + gain @ (targets - X @ self.weight_mean)
+        self.weight_covariance = self.weight_covariance - gain @ X @ self.weight_covariance
+        self.weight_covariance = (self.weight_covariance + self.weight_covariance.T) / 2
+        # Update each b_i from its residual (a scalar Kalman step with the prior N(b_hat, s^2)).
+        residual_variance = np.einsum("md,de,me->m", X, self.weight_covariance, X) + noise           # (m,)
+        residual = scores[observed] - X @ self.weight_mean                                          # (m,)
+        prior_variance = self.problem_posterior_variance[observed]
+        problem_gain = prior_variance / (prior_variance + residual_variance)
+        self.problem_mean[observed] += problem_gain * (residual - self.problem_mean[observed])
+        self.problem_posterior_variance[observed] = (1 - problem_gain) * prior_variance
+        # The observed answers were sampled before the update that trains on them: apply the action effect.
+        self.problem_mean[observed] += self.self_effect
+        self.problem_posterior_variance[observed] += self.self_effect_variance
+
+    def distribution(self):
+        self.round += 1
+        N = self.num_tasks
+        if self.round <= self.warmup_rounds or self.observed_problems == 0:
+            self.last_action = np.full(N, 1.0 / N)
+            return self.last_action
+        mean, variance = self.predict()
+        clipped = np.clip(mean, 0, 1)
+        learnability = np.clip(clipped * (1 - clipped) - variance, 0, None) + 1e-6               # (N,) E[p (1 - p)]
+        probs = learnability ** self.power
+        probs = (1 - self.floor) * probs / probs.sum() + self.floor / N
+        self.last_action = probs
+        return probs
+
+    def state(self):
+        """Logged every round (small: the per-problem quantities are summarized)."""
+        mean, variance = self.predict()
+        return {"weight_mean": np.round(self.weight_mean, 4).tolist(),
+                "predicted_mean": float(mean.mean()), "predicted_std": float(np.sqrt(variance).mean()),
+                "problems_observed": int(self.observed_problems)}

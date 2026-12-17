@@ -1,0 +1,5 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "proportional",
+  "teacher_every": 2
+}

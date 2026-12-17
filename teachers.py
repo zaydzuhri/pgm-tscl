@@ -224,8 +224,90 @@ class FixedTeacher(Teacher):
         return self.probs
 
 
+class LearnabilityTeacher(Teacher):
+    """Non-Bayesian learnability teacher (the ablation of the Kalman teacher with objective="learnability"):
+    track each task's success rate p with an exponentially weighted moving average,
+        p <- alpha * o + (1 - alpha) * p,
+    and prefer tasks with a large p (1 - p), i.e. a large reward variance in GRPO. policy="greedy" puts
+    1 - epsilon of the batch on the task with the largest p (1 - p) (epsilon-greedy, as in TSCL);
+    policy="proportional" makes each task's probability proportional to p (1 - p), mixed with `floor`."""
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, alpha=0.3, policy="greedy", epsilon=0.1, floor=0.02,
+                 **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        assert policy in ("greedy", "proportional")
+        self.alpha = alpha
+        self.policy = policy
+        self.epsilon = epsilon
+        self.floor = floor
+        self.success_rate = None                     # (N,) EMA of the observed success rates
+
+    def update(self, scores):
+        scores = np.asarray(scores, dtype=np.float64)
+        if self.success_rate is None:
+            self.success_rate = scores.copy()
+        else:
+            self.success_rate = self.alpha * scores + (1 - self.alpha) * self.success_rate
+
+    def distribution(self):
+        if self.success_rate is None:
+            return np.full(self.num_tasks, 1.0 / self.num_tasks)
+        learnability = np.clip(self.success_rate, 0, 1) * (1 - np.clip(self.success_rate, 0, 1))   # (N,)
+        if self.policy == "greedy":
+            return _epsilon_greedy(learnability, self.epsilon, self.random_generator)
+        probs = learnability + 1e-12
+        return (1 - self.floor) * probs / probs.sum() + self.floor / self.num_tasks
+
+    def state(self):
+        return {"success_rate": None if self.success_rate is None else self.success_rate.tolist()}
+
+
+class ProblemBetaTeacher(Teacher):
+    """Per-problem Beta-Bernoulli teacher for GRPO (teacher_unit="problem"), in the spirit of MoPPS (Qu et al. 2025):
+    each problem i has an independent posterior Beta(alpha_i, beta_i) over its success rate, starting from Beta(1, 1).
+    After a round, alpha_i += correct answers and beta_i += wrong answers; every round all posteriors are discounted
+    toward the prior (alpha <- 1 + discount (alpha - 1), same for beta), because the student changes.
+    Action (Thompson sampling): draw `pool_size` candidate problems uniformly at random (0 = all problems), draw a
+    success rate for each from its posterior, and put the round's batch on the `round_size` candidates whose draw is
+    closest to `target`, mixed with `floor`. Problems never seen are drawn from Beta(1, 1): this teacher cannot
+    predict a problem it has not seen."""
+    uses_counts = True
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, discount=0.98, target=0.5, round_size=64, pool_size=256,
+                 floor=0.05, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        self.alpha = np.ones(num_tasks)                  # (N,)
+        self.beta = np.ones(num_tasks)                   # (N,)
+        self.discount = discount
+        self.target = target
+        self.round_size = round_size
+        self.pool_size = pool_size
+        self.floor = floor
+
+    def update(self, scores, counts=None, **unused):
+        counts = np.asarray(counts, dtype=np.float64)                                    # (N,) answers this round
+        successes = np.nan_to_num(np.asarray(scores, dtype=np.float64)) * counts       # (N,) correct answers
+        self.alpha = 1 + self.discount * (self.alpha - 1) + successes
+        self.beta = 1 + self.discount * (self.beta - 1) + (counts - successes)
+
+    def distribution(self):
+        candidates = (self.random_generator.choice(self.num_tasks, self.pool_size, replace=False) if self.pool_size
+                      else np.arange(self.num_tasks))                                    # (P,)
+        samples = self.random_generator.beta(self.alpha[candidates], self.beta[candidates])   # (P,) Thompson draws
+        chosen = candidates[np.argsort(np.abs(samples - self.target))[:self.round_size]]
+        probs = np.full(self.num_tasks, self.floor / self.num_tasks)
+        probs[chosen] += (1 - self.floor) / self.round_size
+        return probs
+
+    def state(self):
+        seen = (self.alpha + self.beta) > 2.01
+        return {"problems_with_data": int(seen.sum())}
+
+
 TEACHERS = {
     "proportional": ProportionalTeacher,
+    "problem_beta": ProblemBetaTeacher,
+    "learnability": LearnabilityTeacher,
     "fixed": FixedTeacher,
     "uniform": UniformTeacher,
     "online": OnlineTeacher,
@@ -236,9 +318,10 @@ TEACHERS = {
 
 
 # Bayesian (state-space model) teachers; see pgm_teachers.py.
-from pgm_teachers import LinearGaussianTeacher  # noqa: E402
+from pgm_teachers import LinearGaussianTeacher, ProblemRegressionTeacher  # noqa: E402
 
 TEACHERS["kalman"] = LinearGaussianTeacher
+TEACHERS["problem_kalman"] = ProblemRegressionTeacher   # per-problem (train_grpo.py with bucket_by="problem")
 
 
 def make_teacher(name, num_tasks, bucket_sizes, seed=0, **kwargs) -> Teacher:
