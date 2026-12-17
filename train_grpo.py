@@ -53,6 +53,10 @@ class Config:
     teacher: str = "proportional"       # teachers.TEACHERS; "proportional" = ordinary GRPO (random problems)
     teacher_kwargs: dict = field(default_factory=dict)
     teacher_every: int = 2              # GRPO steps per Teacher round
+    # Hints (as in QuestA, arXiv 2507.13266): a task is a bucket x hint ratio h, whose prompt ends with the first
+    # fraction h of the problem's reference solution (cut before its final answer). [0.0] = no hints. Test prompts
+    # never have hints.
+    hint_ratios: list = field(default_factory=lambda: [0.0])
     # Answer allocation (teacher "problem_kalman" with teacher_kwargs action="allocate"): random problems, and the
     # teacher splits the problems_per_step x num_generations answers among them, in units of allocation_unit
     # answers, each problem getting between allocation_min_answers and allocation_max_answers.
@@ -104,9 +108,23 @@ def load_config():
     return config
 
 
-def load_math_train(bucket_by):
+def solution_hint(solution, ratio):
+    """The first `ratio` of the reference solution's text before its last \\boxed{...} sentence, cut at a space."""
+    if ratio <= 0:
+        return ""
+    box_start = max(solution.rfind("\\boxed"), solution.rfind("\\fbox"))
+    before_answer = solution[:box_start] if box_start >= 0 else solution
+    sentence_end = max(before_answer.rfind(". "), before_answer.rfind(".\n"), before_answer.rfind("$$"))
+    if sentence_end > 0:                         # drop the sentence that states the answer
+        before_answer = before_answer[:sentence_end + 1]
+    cut = before_answer.rfind(" ", 0, int(ratio * len(before_answer)) + 1)
+    return before_answer[:cut].rstrip() + " " if cut > 0 else ""
+
+
+def load_math_train(bucket_by, hint_ratios=(0.0,)):
     """The 7,500 MATH train problems with their reference answers (last \\boxed{} of the solution), grouped into
-    buckets. Returns the rows and the bucket names."""
+    buckets. With several hint ratios, every problem appears once per ratio (bucket "<bucket>|hint<ratio>").
+    Returns the rows and the bucket names."""
     rows = []
     for config_name, subject in MATH_SUBJECTS.items():
         for row in load_dataset("EleutherAI/hendrycks_math", config_name, split="train"):
@@ -114,13 +132,21 @@ def load_math_train(bucket_by):
             level = row["level"].removeprefix("Level ").strip()
             if answer is None or not level.isdigit():
                 continue
-            rows.append(dict(problem=row["problem"], answer=answer, level=int(level), subject=subject))
-    names = sorted({data.bucket_key(row, bucket_by) for row in rows})
-    for row in rows:
-        row["bucket"] = names.index(data.bucket_key(row, bucket_by))
-        row["prompt"] = data.format_prompt(row["problem"])
+            rows.append(dict(problem=row["problem"], answer=answer, level=int(level), subject=subject,
+                             solution=row["solution"]))
     for problem_index, row in enumerate(rows):
         row["problem_index"] = problem_index   # position in the 7,500 train problems (for problems.jsonl)
+    if len(hint_ratios) > 1 or hint_ratios[0] > 0:
+        rows = [dict(row, hint=ratio) for ratio in hint_ratios for row in rows]
+        key = lambda row: f"{data.bucket_key(row, bucket_by)}|hint{row['hint']:.2f}"
+    else:
+        rows = [dict(row, hint=0.0) for row in rows]
+        key = lambda row: data.bucket_key(row, bucket_by)
+    names = sorted({key(row) for row in rows})
+    for row_index, row in enumerate(rows):
+        row["row_index"] = row_index           # the dataset row (= problem_index without hints)
+        row["bucket"] = names.index(key(row))
+        row["prompt"] = data.format_prompt(row["problem"]) + solution_hint(row.pop("solution"), row["hint"])
     return rows, names
 
 
@@ -243,9 +269,11 @@ def main():
 
     from trl import GRPOConfig, GRPOTrainer   # imported here so --help works without loading TRL
 
-    rows, names = load_math_train(config.bucket_by)
+    rows, names = load_math_train(config.bucket_by, config.hint_ratios)
     assert config.teacher_unit in ("bucket", "problem")
     per_problem = config.teacher_unit == "problem"
+    hints = len(config.hint_ratios) > 1 or config.hint_ratios[0] > 0
+    assert not (per_problem and hints), "hints are tasks of a bucket teacher"
     dataset = Dataset.from_list(rows)
     buckets = [[index for index, row in enumerate(rows) if row["bucket"] == task_id] for task_id in range(len(names))]
     bucket_sizes = [len(bucket) for bucket in buckets]
@@ -279,20 +307,21 @@ def main():
     sketch_parts = []      # (forward order, (rows, dims^2) sketches) from the gradient hooks of the current micro-batch
     micro_batch = {}       # problem index of every row of the current micro-batch
 
-    def correctness_reward(prompts, completions, answer, bucket, problem_index, **unused):
+    def correctness_reward(prompts, completions, answer, bucket, problem_index, row_index, hint, **unused):
         """1.0 if the completion's last \\boxed{} matches the reference answer, else 0.0. Also records the
-        outcome per bucket (the Teacher's observation) and per problem (problems.jsonl)."""
+        outcome per bucket (the Teacher's observation) and per problem (problems.jsonl). Answers are grouped by
+        dataset row (a problem with a given hint), which is the problem when there are no hints."""
         rewards = [1.0 if data.is_correct(completion, reference) else 0.0 for completion, reference in zip(completions, answer)]
-        for task_id, index, reward in zip(bucket, problem_index, rewards):
+        for task_id, index, reward in zip(bucket, row_index, rewards):
             teacher_state.successes[index if per_problem else task_id] += reward
             teacher_state.counts[index if per_problem else task_id] += 1
             teacher_state.bucket_successes[task_id] += reward
             teacher_state.bucket_counts[task_id] += 1
         correct, count = {}, {}
-        for index, reward in zip(problem_index, rewards):
+        for index, reward in zip(row_index, rewards):
             correct[index] = correct.get(index, 0) + int(reward)
             count[index] = count.get(index, 0) + 1
-        last_scored.update(rewards=rewards, problem_index=list(problem_index))
+        last_scored.update(rewards=rewards, row_index=list(row_index))
         # Mean |advantage| of each problem's answers (SEC's reward), with GRPO's advantage
         # (r - mean) / (std + 1e-4) over the problem's answers, std with Bessel's correction as in TRL:
         # for k correct of n, p = k / n, it is 2 p (1 - p) / (sqrt(p (1 - p) n / (n - 1)) + 1e-4).
@@ -307,9 +336,11 @@ def main():
         trainer._metrics["train"]["frac_problem_zero_std"].append(
             float(np.mean([correct[index] in (0, count[index]) for index in count])))
         # These answers train the next optimizer step, hence global_step + 1.
-        problems_file.write(json.dumps(dict(step=trainer.state.global_step + 1, index=list(count),
-                                            correct=[correct[index] for index in count],
-                                            count=[count[index] for index in count])) + "\n")
+        record = dict(step=trainer.state.global_step + 1, index=[rows[index]["problem_index"] for index in count],
+                      correct=[correct[index] for index in count], count=[count[index] for index in count])
+        if hints:
+            record["hint"] = [rows[index]["hint"] for index in count]
+        problems_file.write(json.dumps(record) + "\n")
         problems_file.flush()
         return rewards
 
@@ -411,7 +442,7 @@ def main():
             return sampler
 
         def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-            micro_batch["problem_index"] = inputs["problem_index"].tolist()
+            micro_batch["row_index"] = inputs["row_index"].tolist()
             return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
 
         def training_step(self, model, inputs, num_items_in_batch):
@@ -419,18 +450,18 @@ def main():
             loss = super().training_step(model, inputs, num_items_in_batch)
             if uses_gradients:   # the backward pass is done: add each answer's sketch to its problem's
                 sketches = torch.cat([part for _, part in sorted(sketch_parts, key=lambda item: item[0])]).cpu().numpy()
-                assert len(sketches) == len(micro_batch["problem_index"]), (len(sketches), len(micro_batch["problem_index"]))
-                for problem, sketch in zip(micro_batch["problem_index"], sketches):
+                assert len(sketches) == len(micro_batch["row_index"]), (len(sketches), len(micro_batch["row_index"]))
+                for problem, sketch in zip(micro_batch["row_index"], sketches):
                     teacher_state.problem_sketches[problem] = teacher_state.problem_sketches.get(problem, 0) + sketch
             return loss
 
         def _generate_and_score_completions(self, inputs):
             output = super()._generate_and_score_completions(inputs)
-            # Each answer's problem, carried through TRL's shuffling and splitting into micro-batches.
-            output["problem_index"] = torch.tensor(last_scored["problem_index"], device=output["advantages"].device)
+            # Each answer's dataset row, carried through TRL's shuffling and splitting into micro-batches.
+            output["row_index"] = torch.tensor(last_scored["row_index"], device=output["advantages"].device)
             if allocating:   # one GRPO group per problem: advantages over all of the problem's answers
                 rewards = torch.tensor(last_scored["rewards"], dtype=torch.float32)          # (answers,)
-                problems = np.asarray(last_scored["problem_index"])                           # (answers,)
+                problems = np.asarray(last_scored["row_index"])                               # (answers,)
                 advantages = torch.zeros_like(rewards)
                 for problem in np.unique(problems):
                     members = torch.from_numpy(np.flatnonzero(problems == problem))

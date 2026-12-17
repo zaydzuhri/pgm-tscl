@@ -2,14 +2,15 @@
 # GRPO run (train_grpo.py) followed by the full MATH test evaluation of the final model (eval_vllm.py).
 #   sbatch -J grpo_uniform_s0 run_grpo.sh configs/grpo/uniform.json 0 [extra train_grpo.py flags]
 # Run in runs/grpo/<config name>_s<seed>, model in $SCRATCH/pgm-tscl/models/grpo_<config name>_s<seed>, evaluation
-# appended to results/grpo_eval.jsonl.
+# appended to results/grpo_eval.jsonl. Runs on A100s (40 or 80 GB), about 1.4x faster than L40S for this workload; to
+# also allow L40S, submit with --constraint="ampere|lovelace".
 #SBATCH --job-name=grpo
 #SBATCH --output=slurm_logs/%x-%j.out
 #SBATCH --partition=long
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=64G
 #SBATCH --gres=gpu:1
-#SBATCH --constraint=ampere|lovelace
+#SBATCH --constraint=40gb|80gb
 #SBATCH --time=10:00:00
 
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")}"
