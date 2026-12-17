@@ -353,6 +353,27 @@ class LinearGaussianTeacher:
         return fields
 
 
+def hierarchical_regression_update(X, targets, noise, weight_mean, weight_covariance, offset_mean, offset_variance):
+    """One Kalman step of the hierarchical linear-Gaussian regression y_i = x_i^T w + b_i + e_i, e_i ~ N(0, noise_i),
+    from the m observed problems: X (m, d) their features, targets (m,) the y_i, noise (m,) the observation noise
+    variances, offset_mean and offset_variance (m,) the current Gaussian posteriors of their b_i. The posterior
+    correlation between w and the b_i is ignored. Returns the new weight_mean (d,), weight_covariance (d, d),
+    offset_mean (m,) and offset_variance (m,)."""
+    # Update w from y - b_hat, with b_i's remaining uncertainty and the noise as observation noise.
+    innovation_covariance = X @ weight_covariance @ X.T + np.diag(offset_variance + noise)           # (m, m)
+    gain = np.linalg.solve(innovation_covariance, X @ weight_covariance).T                         # (d, m)
+    weight_mean = weight_mean + gain @ (targets - offset_mean - X @ weight_mean)
+    weight_covariance = weight_covariance - gain @ X @ weight_covariance
+    weight_covariance = (weight_covariance + weight_covariance.T) / 2
+    # Update each b_i from its residual (a scalar Kalman step with the prior N(b_hat, s^2)).
+    residual_variance = np.einsum("md,de,me->m", X, weight_covariance, X) + noise                   # (m,)
+    residual = targets - X @ weight_mean                                                            # (m,)
+    offset_gain = offset_variance / (offset_variance + residual_variance)                           # (m,)
+    offset_mean = offset_mean + offset_gain * (residual - offset_mean)
+    offset_variance = (1 - offset_gain) * offset_variance
+    return weight_mean, weight_covariance, offset_mean, offset_variance
+
+
 class ProblemRegressionTeacher:
     """Per-problem teacher for GRPO: each of the N train problems is its own task, and the teacher predicts every
     problem's success rate, including problems it has never seen, from problem features.
@@ -376,13 +397,23 @@ class ProblemRegressionTeacher:
     Action (action="allocate"), as in Knapsack RL (arXiv 2509.25849): the problems are drawn at random (uniform
     distribution), and the teacher instead chooses how many answers each drawn problem gets (`allocate`), from the
     same predicted success rates.
+
+    Cost-aware selection (cost_aware=True): a second hierarchical regression of the same form, on the same features,
+    predicts the mean log length (in tokens) of a problem's answers,
+        l_{i,t} = x_i^T v_t + c_i,  v drifts like w,  c_i ~ N(0, length_problem_std^2),
+        observed mean log length of n answers ~ N(l_{i,t}, length_noise_std^2 / n),
+    so the expected tokens of one answer to problem i are prompt_tokens_i + exp(mu + sigma^2 / 2) (log-normal mean).
+    The probability of problem i is then proportional to (E[p_i (1 - p_i)] / expected tokens_i)^power: the learning
+    signal per generated token, the ratio by which a greedy knapsack ranks items under a token budget.
     """
     needs_scores = True
     uses_score_variances = True
 
     def __init__(self, num_tasks, bucket_sizes=None, seed=0, features_path="", extra_features=("lengths",),
                  pca_dims=0, prior_weight_std=0.3, weight_drift_std=0.01, problem_std=0.3, self_effect=0.05,
-                 self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, action="select", **unused_kwargs):
+                 self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, action="select", cost_aware=False,
+                 prior_log_length=6.0, length_problem_std=0.3, length_noise_std=0.5, max_completion_tokens=1024,
+                 **unused_kwargs):
         if unused_kwargs:
             raise TypeError(f"ProblemRegressionTeacher got unknown kwargs: {sorted(unused_kwargs)}")
         features = np.load(os.path.expandvars(features_path))
@@ -425,6 +456,18 @@ class ProblemRegressionTeacher:
         self.action = action
         self.round = 0
         self.observed_problems = 0
+        # Cost-aware selection: the regression of the mean log answer length (v, c_i) and the prompt lengths.
+        self.uses_lengths = cost_aware
+        if cost_aware:
+            self.prompt_tokens = features["prompt_tokens"].astype(np.float64)                 # (N,)
+            self.length_weight_mean = np.zeros(d)                                             # (d,) posterior mean of v
+            self.length_weight_mean[0] = prior_log_length                                     # the intercept: about 400 tokens
+            self.length_weight_covariance = prior_weight_std ** 2 * np.eye(d)                 # (d, d)
+            self.length_weight_covariance[0, 0] = 1.0
+            self.length_problem_mean = np.zeros(N)                                            # (N,) posterior mean of c_i
+            self.length_problem_variance = np.full(N, length_problem_std ** 2)                # (N,) posterior variance of c_i
+            self.length_noise_variance = length_noise_std ** 2
+            self.max_completion_tokens = max_completion_tokens
 
     def predict(self):
         """Predictive mean and variance of every problem's success rate at the next round."""
@@ -432,8 +475,30 @@ class ProblemRegressionTeacher:
         weight_variance = np.einsum("nd,de,ne->n", self.features, self.weight_covariance, self.features)  # (N,)
         return mean, weight_variance + self.problem_posterior_variance
 
-    def update(self, scores, score_variances=None, **unused):
+    def expected_tokens(self):
+        """Expected tokens (prompt and answer) of one answer to every problem, shape (N,)."""
+        log_length_mean = self.features @ self.length_weight_mean + self.length_problem_mean                     # (N,)
+        log_length_variance = (np.einsum("nd,de,ne->n", self.features, self.length_weight_covariance, self.features)
+                               + self.length_problem_variance)                                                  # (N,)
+        answer_tokens = np.minimum(np.exp(log_length_mean + log_length_variance / 2), self.max_completion_tokens)
+        return self.prompt_tokens + answer_tokens
+
+    def update(self, scores, score_variances=None, log_lengths=None, answer_counts=None, **unused):
+        """scores, score_variances: each problem's observed success rate this round and its binomial variance;
+        log_lengths, answer_counts (cost_aware only): the mean log length of its answers and their number.
+        NaN for problems not drawn this round."""
         scores = np.asarray(scores, dtype=np.float64)
+        if getattr(self, "uses_lengths", False) and log_lengths is not None:
+            # The length regression: drift, then a Kalman step from the observed mean log lengths.
+            self.length_weight_covariance = self.length_weight_covariance + self.weight_drift_variance * np.eye(len(self.length_weight_mean))
+            measured = np.flatnonzero(~np.isnan(log_lengths))
+            if len(measured):
+                (self.length_weight_mean, self.length_weight_covariance, self.length_problem_mean[measured],
+                 self.length_problem_variance[measured]) = hierarchical_regression_update(
+                    self.features[measured], np.asarray(log_lengths, dtype=np.float64)[measured],
+                    self.length_noise_variance / np.asarray(answer_counts, dtype=np.float64)[measured],
+                    self.length_weight_mean, self.length_weight_covariance,
+                    self.length_problem_mean[measured], self.length_problem_variance[measured])
         # Predict: the weights drift.
         self.weight_covariance = self.weight_covariance + self.weight_drift_variance * np.eye(len(self.weight_mean))
         observed = np.flatnonzero(~np.isnan(scores))
@@ -442,21 +507,10 @@ class ProblemRegressionTeacher:
         self.observed_problems += len(observed)
         X = self.features[observed]                                                                 # (m, d)
         noise = np.asarray(score_variances, dtype=np.float64)[observed]                            # (m,) binomial
-        # Update w from y - b_hat, with b_i's remaining uncertainty and the binomial noise as observation noise.
-        targets = scores[observed] - self.problem_mean[observed]                                    # (m,)
-        observation_variance = self.problem_posterior_variance[observed] + noise                    # (m,)
-        innovation_covariance = X @ self.weight_covariance @ X.T + np.diag(observation_variance)   # (m, m)
-        gain = np.linalg.solve(innovation_covariance, X @ self.weight_covariance).T                 # (d, m)
-        self.weight_mean = self.weight_mean + gain @ (targets - X @ self.weight_mean)
-        self.weight_covariance = self.weight_covariance - gain @ X @ self.weight_covariance
-        self.weight_covariance = (self.weight_covariance + self.weight_covariance.T) / 2
-        # Update each b_i from its residual (a scalar Kalman step with the prior N(b_hat, s^2)).
-        residual_variance = np.einsum("md,de,me->m", X, self.weight_covariance, X) + noise           # (m,)
-        residual = scores[observed] - X @ self.weight_mean                                          # (m,)
-        prior_variance = self.problem_posterior_variance[observed]
-        problem_gain = prior_variance / (prior_variance + residual_variance)
-        self.problem_mean[observed] += problem_gain * (residual - self.problem_mean[observed])
-        self.problem_posterior_variance[observed] = (1 - problem_gain) * prior_variance
+        (self.weight_mean, self.weight_covariance, self.problem_mean[observed],
+         self.problem_posterior_variance[observed]) = hierarchical_regression_update(
+            X, scores[observed], noise, self.weight_mean, self.weight_covariance,
+            self.problem_mean[observed], self.problem_posterior_variance[observed])
         # The observed answers were sampled before the update that trains on them: apply the action effect.
         self.problem_mean[observed] += self.self_effect
         self.problem_posterior_variance[observed] += self.self_effect_variance
@@ -471,6 +525,9 @@ class ProblemRegressionTeacher:
         mean, variance = self.predict()
         clipped = np.clip(mean, 0, 1)
         learnability = np.clip(clipped * (1 - clipped) - variance, 0, None) + 1e-6               # (N,) E[p (1 - p)]
+        if getattr(self, "uses_lengths", False):
+            tokens = self.expected_tokens()                                                       # (N,)
+            learnability = learnability / (tokens / tokens.mean())                               # (N,) per token, rescaled
         probs = learnability ** self.power
         probs = (1 - self.floor) * probs / probs.sum() + self.floor / N
         self.last_action = probs
@@ -503,9 +560,14 @@ class ProblemRegressionTeacher:
     def state(self):
         """Logged every round (small: the per-problem quantities are summarized)."""
         mean, variance = self.predict()
-        return {"weight_mean": np.round(self.weight_mean, 4).tolist(),
-                "predicted_mean": float(mean.mean()), "predicted_std": float(np.sqrt(variance).mean()),
-                "problems_observed": int(self.observed_problems)}
+        state = {"weight_mean": np.round(self.weight_mean, 4).tolist(),
+                 "predicted_mean": float(mean.mean()), "predicted_std": float(np.sqrt(variance).mean()),
+                 "problems_observed": int(self.observed_problems)}
+        if getattr(self, "uses_lengths", False):
+            tokens = self.expected_tokens()
+            state.update(expected_tokens_mean=float(tokens.mean()),
+                         expected_tokens_under_action=float(tokens @ getattr(self, "last_action", np.full(len(tokens), 1 / len(tokens)))))
+        return state
 
 
 class GradientTransferTeacher:

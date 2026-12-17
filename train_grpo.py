@@ -160,6 +160,7 @@ class TeacherState:
         self.counts = np.zeros(num_tasks)                          # (N,) answers this round
         self.bucket_successes = np.zeros(num_buckets)              # (B,) the same per bucket, for logging
         self.bucket_counts = np.zeros(num_buckets)                 # (B,) (B = N unless teacher_unit="problem")
+        self.log_length_sums = np.zeros(num_tasks)                 # (N,) sum of log answer lengths (tokens) this round
         self.abs_advantage_sums = np.zeros(num_tasks)              # (N,) sum over this round's problems of the mean
         self.abs_advantage_problems = np.zeros(num_tasks)          # (N,) |advantage| of their answers, and their number
         self.problem_sketches = {}                                  # problem index -> (dims^2,) gradient sketch this round
@@ -288,6 +289,8 @@ def main():
             teacher_state.bucket_successes, teacher_state.bucket_counts = teacher_state.successes.copy(), teacher_state.counts.copy()
         if not hasattr(teacher_state, "abs_advantage_sums"):   # checkpoint of an older version
             teacher_state.abs_advantage_sums, teacher_state.abs_advantage_problems = np.zeros(num_tasks), np.zeros(num_tasks)
+        if not hasattr(teacher_state, "log_length_sums"):   # checkpoint of an older version
+            teacher_state.log_length_sums = np.zeros(len(teacher_state.counts))
         if not hasattr(teacher_state, "problem_sketches"):
             teacher_state.problem_sketches = {}
     else:
@@ -307,14 +310,15 @@ def main():
     sketch_parts = []      # (forward order, (rows, dims^2) sketches) from the gradient hooks of the current micro-batch
     micro_batch = {}       # problem index of every row of the current micro-batch
 
-    def correctness_reward(prompts, completions, answer, bucket, problem_index, row_index, hint, **unused):
+    def correctness_reward(prompts, completions, answer, bucket, problem_index, row_index, hint, completion_ids, **unused):
         """1.0 if the completion's last \\boxed{} matches the reference answer, else 0.0. Also records the
         outcome per bucket (the Teacher's observation) and per problem (problems.jsonl). Answers are grouped by
         dataset row (a problem with a given hint), which is the problem when there are no hints."""
         rewards = [1.0 if data.is_correct(completion, reference) else 0.0 for completion, reference in zip(completions, answer)]
-        for task_id, index, reward in zip(bucket, row_index, rewards):
+        for task_id, index, reward, ids in zip(bucket, row_index, rewards, completion_ids):
             teacher_state.successes[index if per_problem else task_id] += reward
             teacher_state.counts[index if per_problem else task_id] += 1
+            teacher_state.log_length_sums[index if per_problem else task_id] += math.log(max(len(ids), 1))
             teacher_state.bucket_successes[task_id] += reward
             teacher_state.bucket_counts[task_id] += 1
         correct, count = {}, {}
@@ -372,6 +376,8 @@ def main():
             scores = np.where(counts > 0, teacher_state.successes / np.maximum(counts, 1), np.nan)          # (N,)
             clipped = np.clip(np.nan_to_num(scores, nan=0.5), 0.05, 0.95)
             score_variances = clipped * (1 - clipped) / np.maximum(counts, 1)                                # (N,) binomial
+            log_lengths = np.where(counts > 0, teacher_state.log_length_sums / np.maximum(counts, 1), np.nan)   # (N,)
+            teacher_state.log_length_sums[:] = 0
             bucket_counts = teacher_state.bucket_counts.copy()                                                # (B,)
             bucket_scores = np.where(bucket_counts > 0, teacher_state.bucket_successes / np.maximum(bucket_counts, 1), np.nan)
             for tally in (teacher_state.successes, teacher_state.counts, teacher_state.bucket_successes, teacher_state.bucket_counts):
@@ -387,6 +393,8 @@ def main():
                 teacher.update(abs_advantages)
             elif getattr(teacher, "uses_counts", False):   # e.g. per-problem Beta posteriors
                 teacher.update(scores, counts=counts)
+            elif getattr(teacher, "uses_lengths", False):   # cost-aware per-problem Kalman
+                teacher.update(scores, score_variances=score_variances, log_lengths=log_lengths, answer_counts=counts)
             elif getattr(teacher, "uses_score_variances", False):
                 teacher.update(scores, score_variances=score_variances)
             elif teacher.needs_scores:

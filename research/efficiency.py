@@ -21,16 +21,22 @@ def load_curves(configs, eval_path, start_accuracy):
         record = json.loads(line)
         match = re.match(r"(?:grpo_)?(.+)_s(\d+)(?:_step(\d+))?$", record["name"])
         if match and match.group(1) in configs and record.get("split", "test") == "test":
-            accuracy[match.group(1)][int(match.group(3) or 200)][int(match.group(2))] = 100 * record["accuracy"]
+            # The final model (no _step suffix) is placed at the run's last step below.
+            accuracy[match.group(1)][int(match.group(3) or -1)][int(match.group(2))] = 100 * record["accuracy"]
     curves = {}
     for config in configs:
         tokens = defaultdict(dict)                            # step -> seed -> cumulative tokens
+        last_step = {}                                        # seed -> last logged training step
         for log_path in glob.glob(f"runs/grpo/{config}_s*/log.jsonl"):
             seed = int(re.search(r"_s(\d+)/log.jsonl$", log_path).group(1))
             for line in open(log_path):
                 record = json.loads(line)
                 if record["type"] == "train" and "num_tokens" in record:
                     tokens[record["step"]][seed] = record["num_tokens"]
+                    last_step[seed] = max(last_step.get(seed, 0), record["step"])
+        for seed, final_accuracy in accuracy[config].pop(-1, {}).items():
+            if seed in last_step:
+                accuracy[config][last_step[seed]][seed] = final_accuracy
         # Seeds evaluated at every step (seeds still training or being evaluated are left out).
         steps = sorted(accuracy[config])
         all_seeds = set.union(*[set(by_seed) for by_seed in accuracy[config].values()]) if steps else set()
