@@ -111,3 +111,17 @@ so most early gains come from fast format learning that any data gives. Step 100
   41% (L1 79% ... L5 16%). R^2 ceiling 0.58; level x subject 0.27, all features 0.37.
 - Running: seeds 3-4 for proportional and per-problem Kalman; 600-step runs (about 2.5 epochs) for both, to see
   where the baseline plateaus; batch of 8 problems for 400 steps for both.
+
+## Does a teacher need the student's current representation of a problem? (offline check, Dec 17)
+Ridge regression of 8-sample success rates on problem features (5-fold cross-validation), crossing the model
+whose success rates are predicted with the model whose embeddings are used:
+
+| success rates of | embeddings of | R^2, all features | R^2, + full embedding | noise ceiling |
+|---|---|---|---|---|
+| SFT model | SFT model | 0.63 | 0.65 | 0.89 |
+| SFT model | base model | 0.63 | 0.63 | 0.89 |
+| base model | base model | 0.37 | 0.37 | 0.58 |
+| base model | SFT model | 0.37 | 0.39 | 0.58 |
+
+The embedding describes the problem, and another model's embedding works as well as the model's own. So a teacher
+that refreshes embeddings from the current student during training would not predict better. We did not build it.
