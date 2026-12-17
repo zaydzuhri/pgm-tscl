@@ -368,17 +368,21 @@ class ProblemRegressionTeacher:
 
     Inference: exact Kalman filtering for w (dimension d). Each observed b_i has its own Gaussian posterior,
     updated from the residual y - x^T w; the posterior correlation between w and the b_i is ignored.
-    Action: the probability of problem i is proportional to its posterior expected learnability
+    Action (action="select"): the probability of problem i is proportional to its posterior expected learnability
     E[p_i (1 - p_i)] = mu_i (1 - mu_i) - sigma_i^2 (mu_i, sigma_i^2: predictive mean and variance), raised to
     `power` (1 = proportional; larger concentrates on the most informative problems), mixed with `floor`.
     The first `warmup_rounds` rounds are uniform.
+
+    Action (action="allocate"), as in Knapsack RL (arXiv 2509.25849): the problems are drawn at random (uniform
+    distribution), and the teacher instead chooses how many answers each drawn problem gets (`allocate`), from the
+    same predicted success rates.
     """
     needs_scores = True
     uses_score_variances = True
 
     def __init__(self, num_tasks, bucket_sizes=None, seed=0, features_path="", extra_features=("lengths",),
                  pca_dims=0, prior_weight_std=0.3, weight_drift_std=0.01, problem_std=0.3, self_effect=0.05,
-                 self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, **unused_kwargs):
+                 self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, action="select", **unused_kwargs):
         if unused_kwargs:
             raise TypeError(f"ProblemRegressionTeacher got unknown kwargs: {sorted(unused_kwargs)}")
         features = np.load(os.path.expandvars(features_path))
@@ -417,6 +421,8 @@ class ProblemRegressionTeacher:
         self.power = power
         self.floor = floor
         self.warmup_rounds = warmup_rounds
+        assert action in ("select", "allocate")
+        self.action = action
         self.round = 0
         self.observed_problems = 0
 
@@ -458,7 +464,8 @@ class ProblemRegressionTeacher:
     def distribution(self):
         self.round += 1
         N = self.num_tasks
-        if self.round <= self.warmup_rounds or self.observed_problems == 0:
+        # (getattr: teachers pickled in checkpoints of an older version have no action)
+        if getattr(self, "action", "select") == "allocate" or self.round <= self.warmup_rounds or self.observed_problems == 0:
             self.last_action = np.full(N, 1.0 / N)
             return self.last_action
         mean, variance = self.predict()
@@ -468,6 +475,30 @@ class ProblemRegressionTeacher:
         probs = (1 - self.floor) * probs / probs.sum() + self.floor / N
         self.last_action = probs
         return probs
+
+    def allocate(self, problems, total_answers, unit, min_answers, max_answers):
+        """Knapsack RL's budget allocation (arXiv 2509.25849, Sec. 4, Eq. 5): split `total_answers` answers among
+        the drawn `problems` to maximize
+            sum_i Value(N_i, p_i),  Value(N, p) = (1 - p^N - (1 - p)^N) * p (1 - p)^2
+        subject to min_answers <= N_i <= max_answers, in multiples of `unit`. The first factor is the probability
+        that the N answers include both a correct and a wrong one (a nonzero GRPO gradient); the second is the
+        paper's first-order estimate of how much one update raises p (largest at p = 1/3). p_i is the predicted
+        success rate (the paper uses the previous epoch's success rate; we train for less than one epoch).
+        Value is concave in N, so giving units one at a time to the largest marginal gain is optimal.
+        Returns the number of answers per problem, shape (len(problems),)."""
+        mean, _ = self.predict()
+        success = np.clip(mean[np.asarray(problems)], 0.01, 0.99)                    # (M,) predicted p_i
+        info_gain = success * (1 - success) ** 2                                       # (M,)
+
+        def value(answers):                                                            # (M,) -> (M,)
+            return (1 - success ** answers - (1 - success) ** answers) * info_gain
+
+        answers = np.full(len(problems), min_answers)                                  # (M,) N_i
+        for _ in range((total_answers - answers.sum()) // unit):
+            gains = value(answers + unit) - value(answers)                             # (M,) marginal values
+            gains[answers + unit > max_answers] = -np.inf
+            answers[np.argmax(gains)] += unit
+        return answers
 
     def state(self):
         """Logged every round (small: the per-problem quantities are summarized)."""
