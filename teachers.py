@@ -209,14 +209,36 @@ class SamplingTeacher(Teacher):
         self.previous_scores = scores
 
 
+class FixedTeacher(Teacher):
+    """A fixed mixture p given in the config (e.g. only easy or only hard levels), to measure how much
+    any choice of mixture can change the result."""
+    needs_scores = False
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, probs=None, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        probs = np.asarray(probs, dtype=np.float64)
+        assert probs.shape == (num_tasks,) and (probs >= 0).all() and probs.sum() > 0
+        self.probs = probs / probs.sum()
+
+    def distribution(self):
+        return self.probs
+
+
 TEACHERS = {
     "proportional": ProportionalTeacher,
+    "fixed": FixedTeacher,
     "uniform": UniformTeacher,
     "online": OnlineTeacher,
     "naive": NaiveTeacher,
     "window": WindowTeacher,
     "sampling": SamplingTeacher,
 }
+
+
+# Bayesian (state-space model) teachers; see pgm_teachers.py.
+from pgm_teachers import LinearGaussianTeacher  # noqa: E402
+
+TEACHERS["kalman"] = LinearGaussianTeacher
 
 
 def make_teacher(name, num_tasks, bucket_sizes, seed=0, **kwargs) -> Teacher:

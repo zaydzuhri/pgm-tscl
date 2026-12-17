@@ -37,6 +37,8 @@ import dataclasses
 import json
 import math
 import os
+import pickle
+import shutil
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -63,10 +65,13 @@ class Config:
     teacher: str = "proportional"       # see teachers.TEACHERS; "proportional" = ordinary finetuning
     teacher_kwargs: dict = field(default_factory=dict)   # e.g. {"K": 10, "alpha": 0.1, "epsilon": 0.1}
     teacher_every: int = 10             # optimizer steps between Teacher timesteps (observe o_t, pick a new a_t)
+    teacher_score: str = "accuracy"     # what the Teacher observes per task: "accuracy" (greedy generation on the
+                                        # val problems, slow) or "loss" (minus the validation loss, about 40x cheaper)
     always_score: bool = False          # also score baselines every teacher_every steps (only for plotting learning curves)
     # --- Training budget (keep these identical across runs you compare) ---
     total_train_steps: int = 500        # optimizer steps in the whole run
     batch_size: int = 32                # examples per optimizer step (use grad_ckpt if memory is tight)
+    grad_accum_steps: int = 1           # split each batch into this many micro-batches (same loss and update, less memory)
     lr: float = 2e-5                    # TRL SFT default; Qwen3-0.6B full-FT model cards use 2e-5 to 4e-5
     warmup_ratio: float = 0.03
     weight_decay: float = 0.0
@@ -86,6 +91,8 @@ class Config:
     out_dir: str = ""                   # default: runs/<config-name>_s<seed>
     save_model: bool = False            # save the final model (bf16, HF format) to <save_dir>/<run name>
     save_dir: str = ""                  # default: out_dir. Environment variables are expanded, e.g. "$SCRATCH/pgm-tscl/models"
+    checkpoint_every: int = 200         # optimizer steps between checkpoints (0 = never). A run that finds its checkpoint resumes from it
+    checkpoint_dir: str = "$SCRATCH/pgm-tscl/checkpoints"   # checkpoints go to <checkpoint_dir>/<run name> (about 7 GB each)
     wandb_project: str = "pgm-tscl"     # empty string = no wandb logging (log.jsonl is always written)
     wandb_entity: str = ""              # empty = your default wandb entity
 
@@ -140,7 +147,7 @@ def load_model(config, device):
     return tokenizer, model
 
 
-def forward_loss(model, batch):
+def forward_loss(model, batch, per_example=False):
     """Mean next-token cross-entropy over the solution tokens (prompt and padding are labelled -100).
     Same loss as model(**batch).loss, but logits are only computed where there is a label, which
     saves a lot of memory with Qwen's 150k-token vocabulary.
@@ -149,6 +156,7 @@ def forward_loss(model, batch):
             T = number of labelled (solution) tokens in the whole batch.
     Input:  batch["input_ids"], batch["attention_mask"], batch["labels"]: (B, L)
     Output: scalar loss tensor ()
+            with per_example=True instead: (summed token loss per example (B,), solution tokens per example (B,))
     """
     hidden_states = model.base_model(input_ids=batch["input_ids"],
                                      attention_mask=batch["attention_mask"]).last_hidden_state  # (B, L, D)
@@ -156,7 +164,12 @@ def forward_loss(model, batch):
     has_label = labels != -100                    # (B, L-1)  bool, True on the T solution tokens
     selected_hidden = hidden_states[:, :-1][has_label]                          # (T, D)
     logits = model.get_output_embeddings()(selected_hidden).float()             # (T, V)  upcast for the loss, as HF does
-    return F.cross_entropy(logits, labels[has_label])                           # (T, V), (T,) -> ()
+    if not per_example:
+        return F.cross_entropy(logits, labels[has_label])                       # (T, V), (T,) -> ()
+    token_losses = F.cross_entropy(logits, labels[has_label], reduction="none")  # (T,)
+    example_index = has_label.nonzero()[:, 0]                                   # (T,) row of each labelled token (same order as the boolean mask)
+    loss_sums = torch.zeros(labels.shape[0], device=logits.device).index_add_(0, example_index, token_losses)  # (B,)
+    return loss_sums, has_label.sum(dim=1)                                      # (B,), (B,)
 
 
 # ----------------------------------------------------------------------------- evaluation
@@ -194,23 +207,63 @@ def evaluate_loss(model, tokenizer, encoded_buckets, config, device, autocast):
     """Loss on held-out examples: the same mean next-token cross-entropy over solution tokens as the
     training loss (teacher forcing, no generation, so it is cheap).
     Input:  encoded_buckets: N lists of encoded examples (one list per task)
-    Output: (per-task loss (N,), overall loss ()), each a mean over solution tokens.
+    Output: (per-task loss (N,), overall loss (), per-task standard error (N,)). Losses are means over
+            solution tokens. The standard error is the sampling error of a task's loss over its examples
+            (ratio-estimator formula, since examples have different numbers of tokens).
             A task with no usable examples gets NaN."""
     model.eval()
-    loss_sums = np.zeros(len(encoded_buckets))        # (N,) summed token losses per task
-    token_counts = np.zeros(len(encoded_buckets))     # (N,) number of solution tokens per task
+    per_task_loss = np.full(len(encoded_buckets), np.nan)       # (N,)
+    per_task_standard_error = np.full(len(encoded_buckets), np.nan)  # (N,)
+    total_loss, total_tokens = 0.0, 0
     for task_id, bucket in enumerate(encoded_buckets):
-        for start in range(0, len(bucket), config.batch_size):
-            batch = data.collate(bucket[start:start + config.batch_size], tokenizer.pad_token_id)
+        example_loss_sums, example_token_counts = [], []        # one entry per example of this task
+        eval_batch_size = math.ceil(config.batch_size / config.grad_accum_steps)   # same memory as a training micro-batch
+        for start in range(0, len(bucket), eval_batch_size):
+            batch = data.collate(bucket[start:start + eval_batch_size], tokenizer.pad_token_id)
             batch = {key: tensor.to(device) for key, tensor in batch.items()}    # input_ids, attention_mask, labels: (B, L)
-            num_tokens = int((batch["labels"] != -100).sum())                    # T, solution tokens in this batch
             with autocast:
-                loss = forward_loss(model, batch)                                # () mean over the T tokens
-            loss_sums[task_id] += loss.item() * num_tokens
-            token_counts[task_id] += num_tokens
+                loss_sums, token_counts = forward_loss(model, batch, per_example=True)   # (B,), (B,)
+            example_loss_sums += loss_sums.tolist()
+            example_token_counts += token_counts.tolist()
+        loss_sums, token_counts = np.array(example_loss_sums), np.array(example_token_counts, dtype=np.float64)  # (n,), (n,)
+        if token_counts.sum() == 0:
+            continue
+        per_task_loss[task_id] = loss_sums.sum() / token_counts.sum()
+        if len(loss_sums) > 1:
+            residuals = loss_sums - per_task_loss[task_id] * token_counts                      # (n,)
+            per_task_standard_error[task_id] = np.sqrt((residuals ** 2).sum() / (len(loss_sums) * (len(loss_sums) - 1))) / token_counts.mean()
+        total_loss += loss_sums.sum()
+        total_tokens += token_counts.sum()
     model.train()
-    per_task_loss = np.where(token_counts > 0, loss_sums / np.maximum(token_counts, 1), np.nan)   # (N,)
-    return per_task_loss, loss_sums.sum() / token_counts.sum()
+    return per_task_loss, total_loss / total_tokens, per_task_standard_error
+
+
+# ----------------------------------------------------------------------------- checkpointing (resume after preemption)
+def find_checkpoint(path):
+    """The checkpoint folder to resume from, or None. <path>.old is the previous checkpoint, which is only left
+    alone if the job was killed in the middle of swapping a new checkpoint in."""
+    for candidate in (path, path + ".old"):
+        if all(os.path.exists(os.path.join(candidate, name)) for name in ("training_state.pt", "run_state.pkl")):
+            return candidate
+    return None
+
+
+def save_checkpoint(path, model, optimizer, scheduler, run_state):
+    """Model, optimizer and LR schedule (torch.save), plus everything else needed to continue the run exactly
+    (counters, Teacher, sampler, random states; pickle). Written to <path>.tmp first and then swapped in, so a job
+    killed while saving still has its previous checkpoint."""
+    temporary_path, old_path = path + ".tmp", path + ".old"
+    shutil.rmtree(temporary_path, ignore_errors=True)
+    os.makedirs(temporary_path)
+    torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict()},
+               os.path.join(temporary_path, "training_state.pt"))
+    with open(os.path.join(temporary_path, "run_state.pkl"), "wb") as state_file:
+        pickle.dump(run_state, state_file)
+    shutil.rmtree(old_path, ignore_errors=True)
+    if os.path.exists(path):
+        os.rename(path, old_path)
+    os.rename(temporary_path, path)
+    shutil.rmtree(old_path, ignore_errors=True)
 
 
 # ----------------------------------------------------------------------------- main: the Teacher-Student loop
@@ -227,12 +280,28 @@ def main():
         os.makedirs(model_path, exist_ok=True)
     with open(os.path.join(config.out_dir, "config.json"), "w") as config_file:
         json.dump(dataclasses.asdict(config), config_file, indent=2)
-    log_file = open(os.path.join(config.out_dir, "log.jsonl"), "w")   # a re-run of the same config starts a fresh log
+    # Resume from this run's checkpoint if there is one (e.g. the job was preempted and requeued).
+    checkpoint_folder = os.path.join(os.path.expandvars(config.checkpoint_dir), os.path.basename(os.path.normpath(config.out_dir)))
+    resume_from = find_checkpoint(checkpoint_folder) if config.checkpoint_every else None
+    run_state = None
+    log_path = os.path.join(config.out_dir, "log.jsonl")
+    if resume_from:
+        with open(os.path.join(resume_from, "run_state.pkl"), "rb") as state_file:
+            run_state = pickle.load(state_file)
+        # Keep the log up to the checkpoint; the steps after it are about to be redone.
+        kept = [line for line in open(log_path) if json.loads(line).get("step", 0) <= run_state["step"]] if os.path.exists(log_path) else []
+        with open(log_path, "w") as rewritten:
+            rewritten.writelines(kept)
+        log_file = open(log_path, "a")
+        print(f"resuming from {resume_from} at step {run_state['step']}")
+    else:
+        log_file = open(log_path, "w")   # a fresh run of the same config starts a fresh log
     wandb_run = None
     if config.wandb_project:
         import wandb
+        wandb_id = run_state["wandb_id"] if run_state else os.urandom(4).hex()   # a resumed run continues the same wandb run
         wandb_run = wandb.init(project=config.wandb_project, entity=config.wandb_entity or None,
-                               name=os.path.basename(os.path.normpath(config.out_dir)),
+                               name=os.path.basename(os.path.normpath(config.out_dir)), id=wandb_id, resume="allow",
                                config=dataclasses.asdict(config), dir=config.out_dir)
 
     def log(record_type, **fields):
@@ -358,60 +427,102 @@ def main():
         """Loss on the held-out validation examples, overall and per task. These are the same examples the
         Teacher's observation is measured on (as accuracy), and they are never trained on."""
         start_time = time.time()
-        per_task_loss, overall_loss = evaluate_loss(model, tokenizer, val_encoded, config, device, autocast)
+        per_task_loss, overall_loss, _ = evaluate_loss(model, tokenizer, val_encoded, config, device, autocast)
         log("val", **counters(), loss=float(overall_loss), loss_by_bucket=per_task_loss.tolist())
         print(f"[val] step {step} loss={overall_loss:.4f} by_bucket={np.round(per_task_loss, 4).tolist()} "
               f"({time.time() - start_time:.0f}s)")
 
     def observe_and_update_teacher():
-        """One Teacher timestep: observe o_t (per-task val accuracy), let the Teacher update on it
-        (inside teacher.update: reward = score change / learning-curve slope, then the policy update),
-        and log it. Only called for teachers that use scores (or with always_score)."""
+        """One Teacher timestep: observe o_t (per-task val accuracy, or minus the per-task val loss), let the
+        Teacher update on it (inside teacher.update: reward = score change / learning-curve slope, then the
+        policy update), and log it. Only called for teachers that use scores (or with always_score).
+        Teachers with uses_score_variances (the Kalman teachers) also get the sampling variance of each score."""
         nonlocal teacher_eval_examples
         start_time = time.time()
-        val_correct = np.array(evaluate_accuracy(model, tokenizer, val_examples, config, device))  # (N * n_val,) bool
-        scores = np.array([val_correct[val_task_ids == task_id].mean() for task_id in range(num_tasks)])  # (N,) one accuracy per task
+        if config.teacher_score == "loss":
+            per_task_loss, _, per_task_standard_error = evaluate_loss(model, tokenizer, val_encoded, config, device, autocast)
+            scores = -per_task_loss                                                                       # (N,) higher is better
+            score_variances = per_task_standard_error ** 2                                                # (N,)
+        else:
+            val_correct = np.array(evaluate_accuracy(model, tokenizer, val_examples, config, device))  # (N * n_val,) bool
+            scores = np.array([val_correct[val_task_ids == task_id].mean() for task_id in range(num_tasks)])  # (N,) one accuracy per task
+            counts = np.array([(val_task_ids == task_id).sum() for task_id in range(num_tasks)])          # (N,)
+            score_variances = np.clip(scores, 0.05, 0.95) * (1 - np.clip(scores, 0.05, 0.95)) / counts   # (N,) binomial
         teacher_eval_examples += len(val_examples)
-        print(f"[teacher] round {teacher_step} scores={np.round(scores, 3).tolist()} ({time.time() - start_time:.0f}s)")
-        teacher.update(scores)
-        log("round", round=teacher_step, **counters(), scores=scores.tolist(), names=task_data.names, **teacher.state())
+        print(f"[teacher] round {teacher_step} scores={np.round(scores, 4).tolist()} ({time.time() - start_time:.0f}s)")
+        if getattr(teacher, "uses_score_variances", False):
+            teacher.update(scores, score_variances=score_variances)
+        else:
+            teacher.update(scores)
+        log("round", round=teacher_step, **counters(), scores=scores.tolist(), score_variances=score_variances.tolist(),
+            names=task_data.names, **teacher.state())
 
-    if config.eval_at_start:
-        run_eval()
-    if config.val_loss_every:
-        run_val_loss()                  # validation loss before any training
-    # o_0: score every task once before training, so the first reward (a score change) can be computed.
-    # The score of task i is the Student's accuracy on that task's validation examples.
-    if use_scores:
-        observe_and_update_teacher()
-    # Action a_0: the Teacher's first distribution over the N tasks. It is kept until the next Teacher timestep.
-    task_probs = teacher.distribution()                                         # (N,) sums to 1
+    start_step = 0
+    if run_state is not None:
+        # Continue exactly where the checkpoint left off: weights, optimizer, LR schedule, counters, the Teacher
+        # (its whole belief / history), the sampler's queues and random states.
+        training_state = torch.load(os.path.join(resume_from, "training_state.pt"), map_location=device, weights_only=False)
+        model.load_state_dict(training_state["model"])
+        optimizer.load_state_dict(training_state["optimizer"])
+        scheduler.load_state_dict(training_state["scheduler"])
+        del training_state
+        teacher = run_state["teacher"]
+        sampler.__dict__.update(run_state["sampler"])
+        start_step, teacher_step = run_state["step"], run_state["teacher_step"]
+        examples, tokens, teacher_eval_examples = run_state["examples"], run_state["tokens"], run_state["teacher_eval_examples"]
+        task_probs = run_state["task_probs"]
+        np.random.set_state(run_state["numpy_random_state"])
+        torch.set_rng_state(run_state["torch_random_state"])
+        if run_state.get("cuda_random_states") is not None:
+            torch.cuda.set_rng_state_all(run_state["cuda_random_states"])
+    else:
+        if config.eval_at_start:
+            run_eval()
+        if config.val_loss_every:
+            run_val_loss()                  # validation loss before any training
+        # o_0: score every task once before training, so the first reward (a score change) can be computed.
+        # The score of task i is the Student's accuracy on that task's validation examples.
+        if use_scores:
+            observe_and_update_teacher()
+        # Action a_0: the Teacher's first distribution over the N tasks. It is kept until the next Teacher timestep.
+        task_probs = teacher.distribution()                                     # (N,) sums to 1
 
     train_start_time = time.time()
-    for step in range(1, config.total_train_steps + 1):
+    for step in range(start_step + 1, config.total_train_steps + 1):
         # Sample which task each example comes from (according to the current action), then take examples
-        # from those buckets.  batch: input_ids, attention_mask, labels: (B, L); bucket: (B,)   with B = batch_size
-        batch = data.collate(sampler.sample(task_probs, config.batch_size), tokenizer.pad_token_id)
-        batch = {key: tensor.to(device) for key, tensor in batch.items()}
+        # from those buckets: a list of batch_size encoded examples.
+        sampled_examples = sampler.sample(task_probs, config.batch_size)
 
-        # From here on it is a normal finetuning step.
-        with autocast:
-            loss = forward_loss(model, batch)                                   # () scalar
-        loss.backward()
+        # From here on it is a normal finetuning step. With grad_accum_steps > 1 the batch is split into
+        # micro-batches; each one's summed token loss is divided by the token count of the whole batch, so the
+        # accumulated gradient is exactly that of the mean token loss over the full batch.
+        micro_batch_size = math.ceil(config.batch_size / config.grad_accum_steps)
+        micro_batches = [data.collate(sampled_examples[start:start + micro_batch_size], tokenizer.pad_token_id)
+                         for start in range(0, len(sampled_examples), micro_batch_size)]
+        batch_tokens = sum(int((micro_batch["labels"] != -100).sum()) for micro_batch in micro_batches)  # solution tokens in the batch
+        loss_value = 0.0
+        for micro_batch in micro_batches:
+            micro_batch = {key: tensor.to(device) for key, tensor in micro_batch.items()}   # input_ids, attention_mask, labels: (b, L)
+            with autocast:
+                loss_sums, _ = forward_loss(model, micro_batch, per_example=True)            # (b,) summed token loss per example
+                loss = loss_sums.sum() / batch_tokens                                       # () this micro-batch's share of the mean
+            loss.backward()
+            loss_value += loss.item()
+        loss = torch.tensor(loss_value)                                                     # () mean token loss over the batch, for logging
         grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), config.max_grad_norm)
         optimizer.step()
         scheduler.step()
         optimizer.zero_grad(set_to_none=True)
 
         examples += config.batch_size
-        tokens += int((batch["labels"] != -100).sum())                          # (B, L) bool -> count of solution tokens
+        tokens += batch_tokens
         if step % config.log_every == 0:
             learning_rate = scheduler.get_last_lr()[0]
             # probs = the action in use; drawn / unique_seen / refills = per-bucket data usage so far
             log("train", **counters(), loss=loss.item(), grad_norm=float(grad_norm), lr=learning_rate,
                 probs=task_probs.tolist(), drawn=sampler.drawn.tolist(),
                 unique_seen=[len(seen) for seen in sampler.seen], refills=sampler.refills.tolist())
-            seconds_per_step = (time.time() - train_start_time) / step
+            seconds_per_step = (time.time() - train_start_time) / (step - start_step)
             print(f"step {step}/{config.total_train_steps} loss={loss.item():.4f} lr={learning_rate:.2e} "
                   f"task_probs={np.round(task_probs, 3).tolist()} ({seconds_per_step:.2f}s/step)")
         if config.val_loss_every and (step % config.val_loss_every == 0 or step == config.total_train_steps):
@@ -428,6 +539,17 @@ def main():
                 observe_and_update_teacher()
             task_probs = teacher.distribution()                                 # (N,) sums to 1
 
+        if config.checkpoint_every and step % config.checkpoint_every == 0 and step < config.total_train_steps:
+            start_time = time.time()
+            save_checkpoint(checkpoint_folder, model, optimizer, scheduler, dict(
+                step=step, teacher_step=teacher_step, examples=examples, tokens=tokens,
+                teacher_eval_examples=teacher_eval_examples, task_probs=task_probs, teacher=teacher,
+                sampler={key: value for key, value in sampler.__dict__.items() if key not in ("buckets", "encode")},
+                numpy_random_state=np.random.get_state(), torch_random_state=torch.get_rng_state(),
+                cuda_random_states=torch.cuda.get_rng_state_all() if device == "cuda" else None,
+                wandb_id=wandb_run.id if wandb_run is not None else None))
+            print(f"saved a checkpoint at step {step} to {checkpoint_folder} ({time.time() - start_time:.0f}s)")
+
     if config.save_model:
         # Saved in bf16, the precision evals generate with; it halves the size of the fp32 training weights.
         # use_cache was switched off for gradient checkpointing; switch it back on so generation from the saved model is fast.
@@ -436,6 +558,11 @@ def main():
         tokenizer.save_pretrained(model_path)
         print(f"saved the final model to {model_path}")
     log_file.close()
+    # Training is done: mark the run finished (the job scripts then skip training if the job is requeued) and
+    # delete the checkpoint.
+    open(os.path.join(config.out_dir, "finished"), "w").close()
+    for folder in (checkpoint_folder, checkpoint_folder + ".old", checkpoint_folder + ".tmp"):
+        shutil.rmtree(folder, ignore_errors=True)
     if wandb_run is not None:
         wandb_run.finish()
 

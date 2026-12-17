@@ -6,7 +6,7 @@
   "n_val_per_bucket": 32,
   "max_len": 2048,
   "grad_ckpt": true,
-  "total_train_steps": 3000,
+  "total_train_steps": 6000,
   "batch_size": 32,
   "lr": 1e-05,
   "warmup_ratio": 0.2,

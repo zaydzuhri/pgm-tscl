@@ -1,0 +1,353 @@
+"""Bayesian teachers for Teacher-Student Curriculum Learning: the TSCL POMDP solved with a belief state.
+
+TSCL (Matiisen et al. 2017) poses curriculum learning as a POMDP whose hidden state is the Student, but
+its teachers are bandit heuristics on raw score changes. Here the Teacher keeps an explicit belief over
+the hidden state with a linear-Gaussian state-space model (a Gaussian dynamic Bayesian network):
+
+    hidden scores      s_{t+1} = s_t + m_t + D_t a_t + w_t     w_t ~ N(0, q_s I)
+    learning gains     b_{t+1} = b_t + u_t                     u_t ~ N(0, q_b diag(r))     b_t = (m_t, D_t)
+    observed scores    y_t     = s_t + e_t                     e_t ~ N(0, R_t),  R_t diagonal
+
+  s_t (N,)   true score of each task (e.g. minus the validation loss, or accuracy, on that task)
+  a_t (N,)   the action: the distribution over tasks used for the training batches of round t
+  m_t (N,)   "shared trend": how much each task's score moves in a round whatever the batch is made of
+             (with dynamics="trend" this is the only gain: TSCL's learning progress, i.e. the slope of each
+             task's learning curve, but filtered instead of fitted on a window)
+  D_t        the part of the score change that depends on the action:
+               dynamics="diag": D = diag(d), d (N,): training on task j moves task j only
+               dynamics="full": D (N, N): D[i, j] = extra change of task i per round spent fully on task j;
+                                off-diagonal entries are transfer (positive) or interference (negative)
+             Without shared_trend, m is dropped and D alone explains every change.
+  R_t        observation noise: the sampling noise of the score estimate (e.g. p(1-p)/n for an accuracy
+             on n validation problems), passed in by the caller, or a constant (use_score_variances=False)
+
+The shared trend matters: early in finetuning every task improves whatever it is trained on. Without m,
+that improvement is credited to the first task tried (D[:, j] for the j that was trained), and Thompson
+sampling then keeps choosing it. With m, it goes into m, and D keeps its prior uncertainty until actions
+are compared. This is a hierarchical prior: every column of the change matrix m 1^T + D shares m.
+
+Inference is exact (Kalman filter: sum-product on a linear-Gaussian chain). Uncertainty about the gains
+grows between rounds either by a random walk (q_b) or by component discounting (West & Harrison): the
+predicted covariance of the trend block is divided by trend_discount < 1 and that of the action block by
+action_discount, which forgets old evidence at a fixed rate whatever the scale of the scores. Scores get
+random-walk noise q_s. The noise levels can be fitted by EM (E-step: Rauch-Tung-Striebel smoother; M-step:
+closed form; with discounting, EM fits q_s and the observation-noise scale only).
+
+Policy: Thompson sampling. The one-step objective is J = w^T s (w = task weights; uniform weights give the
+paper's "sum of all task scores"), so the expected gain of a round on task j is w^T (m + D e_j); m is the
+same for every j, so the value of task j is (w^T D)_j. With dynamics="trend" the value is |m_j| (TSCL's
+absolute learning progress). By default one posterior sample is drawn per round and the round goes to that
+sample's best task ("single"); "matching" uses the posterior probability that each task is best as the
+action. Both are mixed with a small uniform floor.
+
+Interface (same as teachers.py): distribution() -> (N,) action; update(scores, score_variances) observes o_t.
+
+Shapes: N tasks, K = dimension of the gains b, D = N + K state dimension, M = Monte Carlo samples.
+"""
+import os
+
+import numpy as np
+
+
+class LinearGaussianTeacher:
+    needs_scores = True
+    uses_score_variances = True   # train.py passes the sampling variance of each score to update()
+
+    def __init__(self, num_tasks, bucket_sizes=None, seed=0, dynamics="full", shared_trend=True,
+                 objective_weights=None, prior_gain_std=0.05, action_scale=1.0, transfer_scale=1.0,
+                 gain_drift_std=0.005, score_drift_std=0.01, trend_discount=None, action_discount=None,
+                 observation_std=0.05,
+                 use_score_variances=True, em_every=0, em_iterations=5, em_window=500,
+                 floor=0.02, thompson="single", num_samples=1000, use_abs=False, warmup_rounds=0,
+                 control_every=0, objective="progress", action="thompson", **unused_kwargs):
+        if unused_kwargs:
+            raise TypeError(f"LinearGaussianTeacher got unknown kwargs: {sorted(unused_kwargs)}")
+        assert dynamics in ("full", "diag", "trend")
+        assert thompson in ("single", "matching")
+        assert objective in ("progress", "learnability")
+        assert action in ("thompson", "proportional")
+        assert action == "thompson" or objective == "learnability"
+        # objective="progress": value of a task = expected gain of the objective (or |learning progress| for
+        #                       dynamics="trend"), as described above.
+        # objective="learnability": value of task j = p_j (1 - p_j) with p_j its predicted next score (a success
+        #                       rate). For GRPO this is the variance of the reward, i.e. how much gradient signal a
+        #                       problem of that task gives (problems always or never solved give none).
+        self.objective = objective
+        # action="thompson": the action follows the `thompson` setting below. action="proportional" (learnability
+        #                       only): each task's probability is proportional to its posterior expected
+        #                       learnability E[p_j (1 - p_j)], so the batch mixes all tasks that still give signal.
+        self.action = action
+        N = num_tasks
+        self.num_tasks = N
+        self.dynamics = dynamics
+        self.has_trend = dynamics == "trend" or shared_trend
+        self.random_generator = np.random.default_rng(seed)
+        # Gains b = (m, action part). relative_gain_variance (K,) scales the prior and drift variance of each
+        # entry: 1 for the shared trend m, action_scale^2 for the effect of training on a task on itself,
+        # (action_scale * transfer_scale)^2 for its effect on other tasks.
+        relative_variances = [np.ones(N)] if self.has_trend else []
+        if dynamics == "diag":
+            relative_variances.append(np.full(N, action_scale ** 2))
+        elif dynamics == "full":
+            is_diagonal = np.eye(N).reshape(-1, order="F") > 0                 # vec(D), column-major
+            relative_variances.append(np.where(is_diagonal, action_scale ** 2, (action_scale * transfer_scale) ** 2))
+        self.relative_gain_variance = np.concatenate(relative_variances)       # (K,)
+        self.trend_dimension = N if self.has_trend else 0
+        self.gain_dimension = len(self.relative_gain_variance)                  # K
+        weights = np.ones(N) if objective_weights is None else np.asarray(objective_weights, dtype=np.float64)
+        self.objective_weights = weights / weights.sum()                       # (N,) w
+        self.prior_gain_variance = prior_gain_std ** 2
+        self.gain_drift_variance = gain_drift_std ** 2                         # q_b
+        self.score_drift_variance = score_drift_std ** 2                       # q_s
+        # Component discounting (West & Harrison): if set, the predicted covariance of the trend block is divided
+        # by trend_discount and that of the action block by action_discount, instead of adding q_b. The trend
+        # changes fast (early transient), the action effects slowly, so they get different discount factors.
+        self.trend_discount = trend_discount
+        self.action_discount = action_discount
+        self.discounting = trend_discount is not None or action_discount is not None
+        self.default_observation_variance = observation_std ** 2               # used when no R_t is given
+        self.use_score_variances = use_score_variances
+        self.observation_scale = 1.0                                           # R_t is multiplied by this (learned by EM)
+        self.em_every = em_every
+        self.em_iterations = em_iterations
+        self.em_window = em_window
+        self.floor = floor
+        self.thompson = thompson
+        self.num_samples = num_samples
+        self.use_abs = use_abs
+        # Identifiability of the action effects D against the shared trend m: if one task is trained for many
+        # rounds, only m + D[:, j] is identified, and the split drifts. Two remedies (experimental designs):
+        #   warmup_rounds: uniform actions for the first rounds (the early transient is then credited to every
+        #                  task equally instead of to the first task tried);
+        #   control_every: every control_every-th round is uniform (a control round, as in an A/B test), so the
+        #                  trend is measured under a fixed action and each task's effect is compared against it.
+        self.warmup_rounds = warmup_rounds
+        self.control_every = control_every
+        self.round = 0
+        # History, kept so EM can refit the noise levels.
+        self.observations = []          # T arrays (N,) y_t (NaN = not observed)
+        self.observation_variances = [] # T arrays (N,) R_t before scaling
+        self.actions = []               # T - 1 arrays (N,) a_t, the action between observation t and t + 1
+        self.last_action = None
+        self.mean = None                # (D,) filtered posterior mean of z_t = [s_t; b_t]
+        self.covariance = None          # (D, D)
+
+    # ------------------------------------------------------------------------- model matrices
+    def _control_matrix(self, action):
+        """G(a): (N, K), the score change caused by the gains b under action a (s_{t+1} = s_t + G(a) b)."""
+        N = self.num_tasks
+        blocks = [np.eye(N)] if self.has_trend else []                 # m: applies whatever the action
+        if self.dynamics == "diag":
+            blocks.append(np.diag(action))                             # d_j a_j
+        elif self.dynamics == "full":
+            blocks.append(np.kron(action.reshape(1, N), np.eye(N)))    # (N, N*N): G vec(D) = D a for column-major vec
+        return np.concatenate(blocks, axis=1)
+
+    def _transition(self, action):
+        """F_t: (D, D) with z_{t+1} = F_t z_t + noise."""
+        N, K = self.num_tasks, self.gain_dimension
+        transition = np.eye(N + K)
+        transition[:N, N:] = self._control_matrix(action)
+        return transition
+
+    def _predict_covariance(self, transition, covariance):
+        """Covariance of z_{t+1} given data up to t. Scores always get the random-walk noise q_s. Gains get
+        either random-walk noise q_b, or component discounting (each block's covariance divided by its discount
+        factor; cross terms by the square root of the product)."""
+        N = self.num_tasks
+        predicted = transition @ covariance @ transition.T
+        score_noise = np.full(N, self.score_drift_variance)
+        if not self.discounting:
+            return predicted + np.diag(np.concatenate([score_noise, self.gain_drift_variance * self.relative_gain_variance]))
+        inflation = np.concatenate([np.ones(N),                                               # scores: noise added below
+                                    np.full(self.trend_dimension, 1 / (self.trend_discount or 1.0)),
+                                    np.full(self.gain_dimension - self.trend_dimension, 1 / (self.action_discount or 1.0))])
+        root = np.sqrt(inflation)                                                             # (D,)
+        return predicted * np.outer(root, root) + np.diag(np.concatenate([score_noise, np.zeros(self.gain_dimension)]))
+
+    def _initial_belief(self, first_observation, first_variance):
+        """Prior over z_0: scores centred on the first observation, gains centred on 0."""
+        score_mean = np.nan_to_num(first_observation, nan=0.5)
+        score_variance = np.where(np.isnan(first_observation), 1.0, first_variance * self.observation_scale + 1e-10)
+        mean = np.concatenate([score_mean, np.zeros(self.gain_dimension)])                                       # (D,)
+        covariance = np.diag(np.concatenate([score_variance, self.prior_gain_variance * self.relative_gain_variance]))  # (D, D)
+        return mean, covariance
+
+    # ------------------------------------------------------------------------- inference
+    def _kalman_step(self, mean, covariance, action, observation, observation_variance):
+        """One predict (with the previous action) + correct (with y_t) step. Returns the filtered belief, and
+        the predicted belief and transition (needed by the smoother)."""
+        transition = None
+        if action is not None:
+            transition = self._transition(action)
+            mean = transition @ mean                                                  # (D,)
+            covariance = self._predict_covariance(transition, covariance)            # (D, D)
+        predicted_mean, predicted_covariance = mean, covariance
+        observed = ~np.isnan(observation)                                             # (N,) bool
+        if observed.any():
+            rows = np.flatnonzero(observed)                                           # H selects the observed scores
+            innovation = observation[rows] - mean[rows]                               # (n,)
+            innovation_covariance = covariance[np.ix_(rows, rows)] + np.diag(observation_variance[rows] * self.observation_scale)
+            gain = np.linalg.solve(innovation_covariance, covariance[rows, :]).T     # (D, n) Kalman gain P H^T S^-1
+            mean = mean + gain @ innovation
+            covariance = covariance - gain @ covariance[rows, :]
+            covariance = (covariance + covariance.T) / 2
+        return mean, covariance, predicted_mean, predicted_covariance, transition
+
+    def _filter(self, observations, variances, actions):
+        """Kalman filter over a history: lists of filtered and predicted beliefs, and the transitions used."""
+        mean, covariance = self._initial_belief(observations[0], variances[0])
+        filtered, predicted, transitions = [(mean, covariance)], [(mean, covariance)], [None]
+        for index in range(1, len(observations)):
+            mean, covariance, predicted_mean, predicted_covariance, transition = self._kalman_step(
+                mean, covariance, actions[index - 1], observations[index], variances[index])
+            filtered.append((mean, covariance))
+            predicted.append((predicted_mean, predicted_covariance))
+            transitions.append(transition)
+        return filtered, predicted, transitions
+
+    def _smooth(self, filtered, predicted, transitions):
+        """Rauch-Tung-Striebel smoother. Returns smoothed means, covariances and lag-one cross-covariances
+        Cov(z_{t+1}, z_t | all data), the sufficient statistics of EM."""
+        count = len(filtered)
+        smoothed_means = [None] * count
+        smoothed_covariances = [None] * count
+        cross_covariances = [None] * count       # entry t: Cov(z_{t+1}, z_t), for t < count - 1
+        smoothed_means[-1], smoothed_covariances[-1] = filtered[-1]
+        for t in range(count - 2, -1, -1):
+            filtered_mean, filtered_covariance = filtered[t]
+            predicted_mean, predicted_covariance = predicted[t + 1]
+            transition = transitions[t + 1]
+            smoother_gain = np.linalg.solve(predicted_covariance, transition @ filtered_covariance).T   # (D, D) J_t
+            smoothed_means[t] = filtered_mean + smoother_gain @ (smoothed_means[t + 1] - predicted_mean)
+            smoothed_covariances[t] = filtered_covariance + smoother_gain @ (smoothed_covariances[t + 1] - predicted_covariance) @ smoother_gain.T
+            cross_covariances[t] = smoothed_covariances[t + 1] @ smoother_gain.T
+        return smoothed_means, smoothed_covariances, cross_covariances
+
+    def fit_noise_by_em(self):
+        """EM on the last em_window observations for the observation-noise scale, and (without discounting)
+        the drift variances q_s and q_b. E-step: Kalman filter + RTS smoother. M-step: expected squared residuals."""
+        start = max(0, len(self.observations) - self.em_window)
+        observations = self.observations[start:]
+        variances = self.observation_variances[start:]
+        actions = self.actions[start:]
+        if len(observations) < 5:
+            return
+        N = self.num_tasks
+        for _ in range(self.em_iterations):
+            filtered, predicted, transitions = self._filter(observations, variances, actions)
+            means, covariances, cross = self._smooth(filtered, predicted, transitions)
+            score_residual, gain_residual = 0.0, 0.0
+            for t in range(len(observations) - 1):
+                transition = transitions[t + 1]
+                # E[(z_{t+1} - F z_t)(z_{t+1} - F z_t)^T]
+                residual_mean = means[t + 1] - transition @ means[t]
+                second_moment = (np.outer(residual_mean, residual_mean) + covariances[t + 1]
+                                 - transition @ cross[t].T - cross[t] @ transition.T
+                                 + transition @ covariances[t] @ transition.T)
+                diagonal = np.diag(second_moment)
+                score_residual += diagonal[:N].sum()
+                gain_residual += (diagonal[N:] / self.relative_gain_variance).sum()
+            transitions_count = len(observations) - 1
+            self.score_drift_variance = max(score_residual / (transitions_count * N), 1e-12)
+            if not self.discounting:
+                self.gain_drift_variance = max(gain_residual / (transitions_count * self.gain_dimension), 1e-14)
+            observation_ratio = []
+            for t, (observation, variance) in enumerate(zip(observations, variances)):
+                observed = ~np.isnan(observation)
+                # E[(y - s)^2] / R: how much bigger the observation noise is than R_t
+                expected_squared_error = (observation[observed] - means[t][:N][observed]) ** 2 + np.diag(covariances[t])[:N][observed]
+                observation_ratio.extend(expected_squared_error / variance[observed])
+            self.observation_scale = max(float(np.mean(observation_ratio)), 1e-4)
+        # Re-filter the whole history with the new noise levels, to get the current belief.
+        filtered, _, _ = self._filter(self.observations, self.observation_variances, self.actions)
+        self.mean, self.covariance = filtered[-1]
+
+    # ------------------------------------------------------------------------- Teacher interface
+    def update(self, scores, score_variances=None, train_accuracy=None):
+        """Observe o_t = scores (N,), with optional sampling variances (N,) of each score estimate."""
+        observation = np.asarray(scores, dtype=np.float64)
+        variance = (np.full(self.num_tasks, self.default_observation_variance)
+                    if score_variances is None or not self.use_score_variances
+                    else np.maximum(np.asarray(score_variances, dtype=np.float64), 1e-10))
+        if self.mean is None:
+            self.mean, self.covariance = self._initial_belief(observation, variance)   # o_0 is already in the prior
+        else:
+            self.actions.append(self.last_action)
+            self.mean, self.covariance, _, _, _ = self._kalman_step(self.mean, self.covariance, self.last_action,
+                                                                    observation, variance)
+        self.observations.append(observation)
+        self.observation_variances.append(variance)
+        if self.em_every and len(self.observations) % self.em_every == 0:
+            self.fit_noise_by_em()
+
+    def _task_values(self, gain_samples):
+        """Value of putting the next round on each task, for M samples of the gains b: (M, K) -> (M, N)."""
+        N = self.num_tasks
+        trend = gain_samples[:, :self.trend_dimension]                  # (M, N) or (M, 0)
+        action_part = gain_samples[:, self.trend_dimension:]
+        if self.dynamics == "trend":
+            return np.abs(trend) if self.use_abs else trend             # TSCL's (absolute) learning progress
+        if self.dynamics == "diag":
+            return action_part * self.objective_weights                 # (M, N) w_j d_j
+        matrices = action_part.reshape(-1, N, N, order="F")             # (M, N, N) D[i, j]
+        return np.einsum("i,mij->mj", self.objective_weights, matrices)  # (M, N) (w^T D)_j
+
+    def distribution(self):
+        N = self.num_tasks
+        self.round += 1
+        is_control_round = self.control_every and self.round % self.control_every == 0
+        if self.mean is None or self.round <= self.warmup_rounds or is_control_round:
+            self.last_action = np.full(N, 1.0 / N)
+            return self.last_action
+        gain_mean = self.mean[N:]                                       # (K,)
+        gain_covariance = self.covariance[N:, N:]                       # (K, K)
+        # "single": one draw per round; the round goes to that draw's best task (standard Thompson sampling;
+        # the action changes from round to round, which is what makes the effects of different tasks
+        # identifiable). "matching": the action is the posterior probability that each task is best.
+        num_samples = 1 if self.thompson == "single" and self.action == "thompson" else self.num_samples
+        if self.objective == "learnability":
+            # Sample the predicted next scores s_{t+1} = s_t + m_t (+ D a, ignored here) from the posterior.
+            predictor = np.zeros((N, len(self.mean)))                                       # (N, D)
+            predictor[:, :N] = np.eye(N)
+            if self.has_trend:
+                predictor[:, N:2 * N] = np.eye(N)
+            predicted_mean = predictor @ self.mean                                          # (N,)
+            predicted_covariance = predictor @ self.covariance @ predictor.T               # (N, N)
+            eigenvalues, eigenvectors = np.linalg.eigh(predicted_covariance)
+            square_root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0, None))
+            score_samples = np.clip(predicted_mean + self.random_generator.standard_normal((num_samples, N)) @ square_root.T, 0, 1)  # (M, N)
+            learnability = score_samples * (1 - score_samples)                              # (M, N)
+            if self.action == "proportional":
+                probs = learnability.mean(axis=0) + 1e-12                                   # (N,) E[p (1 - p)]
+                probs = (1 - self.floor) * probs / probs.sum() + self.floor / N
+                self.last_action = probs
+                return probs
+            best = learnability.argmax(axis=1)                                              # (M,)
+        else:
+            eigenvalues, eigenvectors = np.linalg.eigh(gain_covariance)
+            square_root = eigenvectors * np.sqrt(np.clip(eigenvalues, 0, None))             # (K, K)
+            gain_samples = gain_mean + self.random_generator.standard_normal((num_samples, len(gain_mean))) @ square_root.T  # (M, K)
+            best = self._task_values(gain_samples).argmax(axis=1)                           # (M,)
+        probs = np.bincount(best, minlength=N) / num_samples                                # (N,)
+        probs = (1 - self.floor) * probs + self.floor / N
+        self.last_action = probs
+        return probs
+
+    def state(self):
+        """Logged every round: posterior means of the scores and of each task's value, and the noise levels."""
+        N = self.num_tasks
+        if self.mean is None:
+            return {}
+        gain_mean = self.mean[N:]
+        gain_std = np.sqrt(np.clip(np.diag(self.covariance)[N:], 0, None))
+        values = self._task_values(gain_mean[None, :])[0]
+        fields = {"score_mean": self.mean[:N].tolist(), "task_value": values.tolist(),
+                  "observation_scale": self.observation_scale}
+        if self.has_trend:
+            fields["trend_mean"] = gain_mean[:N].tolist()
+            fields["trend_std"] = gain_std[:N].tolist()
+        fields.update(q_s=self.score_drift_variance)
+        if not self.discounting:
+            fields.update(q_b=self.gain_drift_variance)
+        return fields
