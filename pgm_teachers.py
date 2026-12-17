@@ -506,3 +506,107 @@ class ProblemRegressionTeacher:
         return {"weight_mean": np.round(self.weight_mean, 4).tolist(),
                 "predicted_mean": float(mean.mean()), "predicted_std": float(np.sqrt(variance).mean()),
                 "problems_observed": int(self.observed_problems)}
+
+
+class GradientTransferTeacher:
+    """TSCL over buckets, with the transfer between buckets observed through gradients (making the POMDP more
+    observable by giving the teacher a low-dimensional view of the student's weights).
+
+    TSCL's reward, the measured learning progress of a bucket, is far too noisy here: the success rate of a bucket
+    changes by about 0.1 points per step, while one measurement has a standard error of several points. Its
+    first-order prediction is cheap and much less noisy: one SGD step on a problem of bucket k changes the
+    objective (expected reward) of bucket j by about lr * G_j . G_k, where G_k is the expected policy gradient of a
+    problem of bucket k. So D_jk = G_j . G_k plays the role of TSCL's transfer matrix (how much training on k helps j).
+
+    Observation: a fixed random projection ("sketch") of one layer's gradient for every answer (train_grpo.py,
+    `gradient_sketch_*`); a problem's sketch is the sum over its answers. Inner products of sketches approximate
+    inner products of the full layer gradients.
+    State-space model (a local level model per bucket and sketch coordinate, all independent):
+        G_{k,t+1} = G_{k,t} + eta,   eta ~ N(0, q^2 I)                   the student changes
+        m_{k,t}   = mean sketch of this round's n_k problems of bucket k, ~ N(G_{k,t}, (r^2 / n_k) I)
+    r^2: the spread of single-problem sketches around their bucket mean (estimated online, pooled over buckets);
+    q^2 = drift * r^2; the prior is N(0, r^2 I). Inference: Kalman filtering.
+    Action: a Thompson sample of all G_k gives the predicted improvement of the whole training distribution from
+    one problem of bucket k,
+        I_k = G_k . sum_j w_j G_j        (w_j: the share of bucket j in the training set),
+    and the probabilities are proportional to max(I_k, 0)^power, mixed with `floor`. The first `warmup_rounds`
+    rounds are uniform."""
+    uses_gradients = True
+    needs_scores = False
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, drift=0.001, power=1.0, floor=0.1, warmup_rounds=2,
+                 spread_discount=0.9, **unused_kwargs):
+        if unused_kwargs:
+            raise TypeError(f"GradientTransferTeacher got unknown kwargs: {sorted(unused_kwargs)}")
+        self.num_tasks = num_tasks
+        self.weights = np.asarray(bucket_sizes, dtype=np.float64) / np.sum(bucket_sizes)   # (N,) w_j
+        self.random_generator = np.random.default_rng(seed)
+        self.drift = drift
+        self.power = power
+        self.floor = floor
+        self.warmup_rounds = warmup_rounds
+        self.spread_discount = spread_discount
+        self.mean = None                       # (N, D) posterior means of G_k (D known at the first update)
+        self.variance = None                   # (N,) posterior variance per coordinate (the same for all coordinates)
+        self.spread = None                     # r^2, per coordinate
+        self.round = 0
+        self.last_improvement = np.zeros(num_tasks)
+
+    def update_gradients(self, problem_sketches, problem_buckets):
+        """problem_sketches: {problem index: (D,) sketch summed over its answers}, for this round's problems;
+        problem_buckets: (number of problems,) bucket of every problem."""
+        if not problem_sketches:
+            return
+        problems = list(problem_sketches)
+        sketches = np.stack([problem_sketches[problem] for problem in problems]).astype(np.float64)   # (P, D)
+        buckets = np.asarray(problem_buckets)[problems]                                              # (P,)
+        D = sketches.shape[1]
+        counts = np.bincount(buckets, minlength=self.num_tasks)                                     # (N,) n_k
+        sums = np.zeros((self.num_tasks, D))
+        np.add.at(sums, buckets, sketches)
+        means = sums / np.maximum(counts, 1)[:, None]                                               # (N, D) m_k
+        # r^2: pooled within-bucket variance per coordinate, smoothed over rounds.
+        residuals = sketches - means[buckets]                                                       # (P, D)
+        degrees = np.sum(np.maximum(counts - 1, 0))
+        if degrees > 0:
+            spread = np.sum(residuals ** 2) / (degrees * D)
+            self.spread = spread if self.spread is None else self.spread_discount * self.spread + (1 - self.spread_discount) * spread
+        if self.spread is None:
+            return
+        if self.mean is None:
+            self.mean = np.zeros((self.num_tasks, D))
+            self.variance = np.full(self.num_tasks, self.spread)
+        # Predict (drift), then update the observed buckets (scalar Kalman gain, the same for every coordinate).
+        self.variance = self.variance + self.drift * self.spread
+        observed = counts > 0
+        observation_variance = self.spread / np.maximum(counts, 1)                                  # (N,)
+        gain = np.where(observed, self.variance / (self.variance + observation_variance), 0.0)       # (N,)
+        self.mean = self.mean + gain[:, None] * (means - self.mean)
+        self.variance = (1 - gain) * self.variance
+
+    def transfer(self, gradients=None):
+        """D_jk = G_j . G_k from the posterior means (or the given gradients), shape (N, N)."""
+        gradients = self.mean if gradients is None else gradients
+        return gradients @ gradients.T
+
+    def distribution(self):
+        self.round += 1
+        if self.round <= self.warmup_rounds or self.mean is None:
+            return np.full(self.num_tasks, 1.0 / self.num_tasks)
+        # Thompson sample of every G_k from its posterior.
+        sample = self.mean + np.sqrt(self.variance)[:, None] * self.random_generator.standard_normal(self.mean.shape)
+        improvement = self.transfer(sample) @ self.weights                                           # (N,) I_k
+        self.last_improvement = improvement
+        probs = np.clip(improvement, 0, None) ** self.power + 1e-12
+        return (1 - self.floor) * probs / probs.sum() + self.floor / self.num_tasks
+
+    def state(self):
+        if self.mean is None:
+            return {}
+        transfer = self.transfer()
+        norms = np.sqrt(np.maximum(np.diag(transfer), 1e-30))
+        return {"improvement_sample": np.round(self.last_improvement / max(np.abs(self.last_improvement).max(), 1e-30), 4).tolist(),
+                "gradient_norm": np.round(norms / norms.max(), 4).tolist(),
+                "cosine": np.round(transfer / np.outer(norms, norms), 3).tolist(),
+                "posterior_std_over_spread": float(np.sqrt(self.variance.mean() / self.spread)),
+                "spread": float(self.spread)}

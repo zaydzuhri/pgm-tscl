@@ -59,6 +59,11 @@ class Config:
     allocation_unit: int = 2
     allocation_min_answers: int = 2
     allocation_max_answers: int = 64
+    # Gradient sketches (teachers with uses_gradients, e.g. "gradient_transfer"): for every answer, a random projection
+    # R_out G R_in^T (gradient_sketch_dims^2 numbers) of its gradient G of one layer's MLP output projection
+    # (decoder layer gradient_sketch_layer). Inner products of sketches approximate inner products of gradients.
+    gradient_sketch_layer: int = -1
+    gradient_sketch_dims: int = 32
     # --- GRPO ---
     total_train_steps: int = 150        # optimizer steps (one generation batch each)
     problems_per_step: int = 32
@@ -131,6 +136,7 @@ class TeacherState:
         self.bucket_counts = np.zeros(num_buckets)                 # (B,) (B = N unless teacher_unit="problem")
         self.abs_advantage_sums = np.zeros(num_tasks)              # (N,) sum over this round's problems of the mean
         self.abs_advantage_problems = np.zeros(num_tasks)          # (N,) |advantage| of their answers, and their number
+        self.problem_sketches = {}                                  # problem index -> (dims^2,) gradient sketch this round
 
 
 class TeacherSampler(Sampler):
@@ -254,6 +260,8 @@ def main():
             teacher_state.bucket_successes, teacher_state.bucket_counts = teacher_state.successes.copy(), teacher_state.counts.copy()
         if not hasattr(teacher_state, "abs_advantage_sums"):   # checkpoint of an older version
             teacher_state.abs_advantage_sums, teacher_state.abs_advantage_problems = np.zeros(num_tasks), np.zeros(num_tasks)
+        if not hasattr(teacher_state, "problem_sketches"):
+            teacher_state.problem_sketches = {}
     else:
         teacher = teachers.make_teacher(config.teacher, num_tasks, [1] * num_tasks if per_problem else bucket_sizes,
                                         seed=config.seed, **config.teacher_kwargs)
@@ -267,6 +275,9 @@ def main():
     # advantages are then computed over all of a problem's answers (Trainer._generate_and_score_completions).
     trl_num_generations = config.allocation_unit if allocating else config.num_generations
     last_scored = {}   # rewards and problems of the latest generation batch, in TRL's order
+    uses_gradients = getattr(teacher, "uses_gradients", False)
+    sketch_parts = []      # (forward order, (rows, dims^2) sketches) from the gradient hooks of the current micro-batch
+    micro_batch = {}       # problem index of every row of the current micro-batch
 
     def correctness_reward(prompts, completions, answer, bucket, problem_index, **unused):
         """1.0 if the completion's last \\boxed{} matches the reference answer, else 0.0. Also records the
@@ -338,6 +349,9 @@ def main():
             abs_advantages = np.where(abs_advantage_problems > 0, teacher_state.abs_advantage_sums / np.maximum(abs_advantage_problems, 1), np.nan)
             teacher_state.abs_advantage_sums[:] = 0
             teacher_state.abs_advantage_problems[:] = 0
+            if uses_gradients:
+                teacher.update_gradients(teacher_state.problem_sketches, row_buckets)
+                teacher_state.problem_sketches = {}
             if getattr(teacher, "uses_abs_advantages", False):   # SEC
                 teacher.update(abs_advantages)
             elif getattr(teacher, "uses_counts", False):   # e.g. per-problem Beta posteriors
@@ -396,8 +410,24 @@ def main():
             samplers.append(sampler)
             return sampler
 
+        def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+            micro_batch["problem_index"] = inputs["problem_index"].tolist()
+            return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+
+        def training_step(self, model, inputs, num_items_in_batch):
+            sketch_parts.clear()
+            loss = super().training_step(model, inputs, num_items_in_batch)
+            if uses_gradients:   # the backward pass is done: add each answer's sketch to its problem's
+                sketches = torch.cat([part for _, part in sorted(sketch_parts, key=lambda item: item[0])]).cpu().numpy()
+                assert len(sketches) == len(micro_batch["problem_index"]), (len(sketches), len(micro_batch["problem_index"]))
+                for problem, sketch in zip(micro_batch["problem_index"], sketches):
+                    teacher_state.problem_sketches[problem] = teacher_state.problem_sketches.get(problem, 0) + sketch
+            return loss
+
         def _generate_and_score_completions(self, inputs):
             output = super()._generate_and_score_completions(inputs)
+            # Each answer's problem, carried through TRL's shuffling and splitting into micro-batches.
+            output["problem_index"] = torch.tensor(last_scored["problem_index"], device=output["advantages"].device)
             if allocating:   # one GRPO group per problem: advantages over all of the problem's answers
                 rewards = torch.tensor(last_scored["rewards"], dtype=torch.float32)          # (answers,)
                 problems = np.asarray(last_scored["problem_index"])                           # (answers,)
@@ -443,6 +473,38 @@ def main():
         tokenizer.pad_token = tokenizer.eos_token
     # Standard mixed precision: fp32 weights and optimizer state, bf16 autocast (bf16=True above).
     model = AutoModelForCausalLM.from_pretrained(os.path.expandvars(config.model), dtype=torch.float32)
+    if uses_gradients:
+        # Hooks on one Linear layer W (out x in). An answer's gradient is G = sum_t delta_t a_t^T over its tokens
+        # (a_t: the layer's input, delta_t: the loss gradient at its output); its sketch is
+        # R_out G R_in^T = sum_t (R_out delta_t)(R_in a_t)^T, with fixed Gaussian R (entries N(0, 1/dims)), so
+        # E[<sketch_1, sketch_2>] = <G_1, G_2>. The forward hook projects a_t; a hook on the output tensor projects
+        # delta_t during the backward pass (it fires once: with non-reentrant checkpointing, the tensors recomputed
+        # in the backward pass are not part of the graph the gradient flows through).
+        layer = model.model.layers[config.gradient_sketch_layer].mlp.down_proj
+        generator = torch.Generator().manual_seed(12345)
+        dims = config.gradient_sketch_dims
+        projections = {"in": torch.randn(dims, layer.in_features, generator=generator) / math.sqrt(dims),     # R_in
+                       "out": torch.randn(dims, layer.out_features, generator=generator) / math.sqrt(dims)}  # R_out
+        forward_calls = [0]
+
+        def forward_hook(module, module_inputs, output):
+            if not output.requires_grad:
+                return
+            if projections["in"].device != output.device:
+                projections.update({key: value.to(output.device) for key, value in projections.items()})
+            order = forward_calls[0] = forward_calls[0] + 1
+            with torch.autocast(device_type=output.device.type, enabled=False):   # in fp32, not bf16
+                projected_input = module_inputs[0].detach().float() @ projections["in"].T              # (B, T, dims)
+
+            def gradient_hook(gradient):                                                                 # (B, T, out)
+                with torch.autocast(device_type=gradient.device.type, enabled=False):
+                    projected_gradient = gradient.detach().float() @ projections["out"].T               # (B, T, dims)
+                    sketch = torch.einsum("btk,btl->bkl", projected_gradient, projected_input).flatten(1)   # (B, dims^2)
+                sketch_parts.append((order, sketch))
+
+            output.register_hook(gradient_hook)
+
+        layer.register_forward_hook(forward_hook)
     trainer = Trainer(model=model, processing_class=tokenizer, reward_funcs=[correctness_reward],
                       args=grpo_config, train_dataset=dataset, callbacks=[TeacherCallback(), CheckpointCallback(), SnapshotCallback()])
     if resume_state is None:

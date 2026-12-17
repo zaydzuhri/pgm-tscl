@@ -353,10 +353,11 @@ TEACHERS = {
 
 
 # Bayesian (state-space model) teachers; see pgm_teachers.py.
-from pgm_teachers import LinearGaussianTeacher, ProblemRegressionTeacher  # noqa: E402
+from pgm_teachers import GradientTransferTeacher, LinearGaussianTeacher, ProblemRegressionTeacher  # noqa: E402
 
 TEACHERS["kalman"] = LinearGaussianTeacher
 TEACHERS["problem_kalman"] = ProblemRegressionTeacher   # per-problem (train_grpo.py with bucket_by="problem")
+TEACHERS["gradient_transfer"] = GradientTransferTeacher   # needs the gradient sketches of train_grpo.py
 
 
 def make_teacher(name, num_tasks, bucket_sizes, seed=0, **kwargs) -> Teacher:
