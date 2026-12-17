@@ -3,3 +3,11 @@ runs/
 __pycache__/
 slurm_logs/
 .env
+# wandb run logs (also kept on wandb.ai)
+wandb/
+# Large files that can be regenerated: per-problem features (research/problem_features.py)
+results/success_rates/*.npz
+# Temporary files
+*.new
+*.bak
+*.tmp
