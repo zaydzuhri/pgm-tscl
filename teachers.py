@@ -304,8 +304,43 @@ class ProblemBetaTeacher(Teacher):
         return {"problems_with_data": int(seen.sum())}
 
 
+class SelfEvolvingCurriculumTeacher(Teacher):
+    """SEC, Self-Evolving Curriculum (Xiaoyin Chen et al. 2025, arXiv 2505.14970): TSCL's non-stationary bandit
+    adapted to GRPO. Each bucket (MATH level in the paper) is an arm with value Q(c), Q_0 = 0.
+      reward  r_t(c) = mean |advantage| of the answers to this round's problems from bucket c (Eq. 3). With binary
+                       rewards and GRPO's std-normalized advantages this is 2 p (1 - p) / std, largest at p = 0.5.
+      update  Q_{t+1}(c) = alpha r_t(c) + (1 - alpha) Q_t(c)   (TD(0), Eq. 1; buckets with no problems this round
+                       keep their value, which the paper leaves unspecified)
+      action  p(c) = exp(Q_t(c) / tau) / sum_c' exp(Q_t(c') / tau)   (Boltzmann; each problem's bucket is drawn
+                       from it, as in the paper)
+    Paper settings for MATH: alpha = 0.2, tau = 1.0 (Qwen2.5-3B); alpha = 0.5, tau = 0.4 (7B). Q is updated after
+    every GRPO step (teacher_every = 1)."""
+    needs_scores = False
+    uses_abs_advantages = True
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, alpha=0.2, tau=1.0, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        self.alpha = alpha
+        self.tau = tau
+        self.values = np.zeros(num_tasks)                # (N,) Q
+
+    def update(self, abs_advantages, **unused):
+        abs_advantages = np.asarray(abs_advantages, dtype=np.float64)                 # (N,) r_t, NaN = no problems
+        observed = ~np.isnan(abs_advantages)
+        self.values[observed] = self.alpha * abs_advantages[observed] + (1 - self.alpha) * self.values[observed]
+
+    def distribution(self):
+        logits = self.values / self.tau
+        probs = np.exp(logits - logits.max())
+        return probs / probs.sum()
+
+    def state(self):
+        return {"values": np.round(self.values, 4).tolist()}
+
+
 TEACHERS = {
     "proportional": ProportionalTeacher,
+    "sec": SelfEvolvingCurriculumTeacher,
     "problem_beta": ProblemBetaTeacher,
     "learnability": LearnabilityTeacher,
     "fixed": FixedTeacher,

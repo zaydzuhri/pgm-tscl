@@ -53,6 +53,12 @@ class Config:
     teacher: str = "proportional"       # teachers.TEACHERS; "proportional" = ordinary GRPO (random problems)
     teacher_kwargs: dict = field(default_factory=dict)
     teacher_every: int = 2              # GRPO steps per Teacher round
+    # Answer allocation (teacher "problem_kalman" with teacher_kwargs action="allocate"): random problems, and the
+    # teacher splits the problems_per_step x num_generations answers among them, in units of allocation_unit
+    # answers, each problem getting between allocation_min_answers and allocation_max_answers.
+    allocation_unit: int = 2
+    allocation_min_answers: int = 2
+    allocation_max_answers: int = 64
     # --- GRPO ---
     total_train_steps: int = 150        # optimizer steps (one generation batch each)
     problems_per_step: int = 32
@@ -123,6 +129,8 @@ class TeacherState:
         self.counts = np.zeros(num_tasks)                          # (N,) answers this round
         self.bucket_successes = np.zeros(num_buckets)              # (B,) the same per bucket, for logging
         self.bucket_counts = np.zeros(num_buckets)                 # (B,) (B = N unless teacher_unit="problem")
+        self.abs_advantage_sums = np.zeros(num_tasks)              # (N,) sum over this round's problems of the mean
+        self.abs_advantage_problems = np.zeros(num_tasks)          # (N,) |advantage| of their answers, and their number
 
 
 class TeacherSampler(Sampler):
@@ -132,9 +140,13 @@ class TeacherSampler(Sampler):
     used up), like data.BucketSampler. The sampler is read lazily, so a new action applies from the next
     generation batch on."""
 
-    def __init__(self, buckets, teacher_state, mini_repeat_count, batch_size, repeat_count, seed, per_problem=False):
+    def __init__(self, buckets, teacher_state, mini_repeat_count, batch_size, repeat_count, seed, per_problem=False,
+                 allocate=None, problems_per_step=0):
         self.buckets = buckets                       # N lists of dataset indices
         self.per_problem = per_problem               # True: the action is a distribution over problems
+        self.allocate = allocate                     # if set: problems -> answers per problem (answer allocation)
+        self.problems_per_step = problems_per_step   # random problems per generation batch, for answer allocation
+        self.problem_queue = []                      # all problems, shuffled (answer allocation)
         self.teacher_state = teacher_state
         self.mini_repeat_count = mini_repeat_count
         self.batch_size = batch_size                 # distinct problems per generation batch
@@ -143,20 +155,31 @@ class TeacherSampler(Sampler):
         self.queues = [[] for _ in buckets]
 
     def get_state(self):
-        return {"random_generator": self.random_generator, "queues": self.queues}
+        return {"random_generator": self.random_generator, "queues": self.queues, "problem_queue": self.problem_queue}
 
     def set_state(self, state):
         self.random_generator, self.queues = state["random_generator"], state["queues"]
+        self.problem_queue = state.get("problem_queue", [])
 
     def _next_problem(self, bucket):
         if not self.queues[bucket]:
             self.queues[bucket] = self.random_generator.permutation(self.buckets[bucket]).tolist()
         return self.queues[bucket].pop()
 
+    def _next_random_problem(self):
+        if not self.problem_queue:
+            self.problem_queue = self.random_generator.permutation(sum(len(bucket) for bucket in self.buckets)).tolist()
+        return self.problem_queue.pop()
+
     def __iter__(self):
         while True:
             probs = self.teacher_state.probs
-            if self.per_problem:   # batch_size distinct problems, drawn according to the action
+            if self.allocate is not None:   # random problems; each gets answers // mini_repeat_count units
+                problems = [self._next_random_problem() for _ in range(self.problems_per_step)]
+                answers = self.allocate(problems)                                   # (problems_per_step,)
+                chunk = [problem for problem, count in zip(problems, answers) for _ in range(count // self.mini_repeat_count)]
+                assert len(chunk) == self.batch_size, (len(chunk), self.batch_size)
+            elif self.per_problem:   # batch_size distinct problems, drawn according to the action
                 chunk = self.random_generator.choice(len(probs), self.batch_size, replace=False, p=probs / probs.sum()).tolist()
             else:
                 counts = self.random_generator.multinomial(self.batch_size, probs / probs.sum())   # (N,) problems per bucket
@@ -229,6 +252,8 @@ def main():
         previous_scores, teacher_round = resume_state["previous_scores"], resume_state["teacher_round"]
         if not hasattr(teacher_state, "bucket_counts"):   # checkpoint of an older version (bucket teachers only)
             teacher_state.bucket_successes, teacher_state.bucket_counts = teacher_state.successes.copy(), teacher_state.counts.copy()
+        if not hasattr(teacher_state, "abs_advantage_sums"):   # checkpoint of an older version
+            teacher_state.abs_advantage_sums, teacher_state.abs_advantage_problems = np.zeros(num_tasks), np.zeros(num_tasks)
     else:
         teacher = teachers.make_teacher(config.teacher, num_tasks, [1] * num_tasks if per_problem else bucket_sizes,
                                         seed=config.seed, **config.teacher_kwargs)
@@ -236,6 +261,12 @@ def main():
         previous_scores = np.full(num_tasks, np.nan)   # for teachers that cannot handle unobserved buckets
         teacher_round = 0
     samplers = []   # the TeacherSampler the trainer creates (its state is saved with each checkpoint)
+    allocating = getattr(teacher, "action", "select") == "allocate"
+    assert not allocating or per_problem, "answer allocation needs teacher_unit='problem'"
+    # TRL's group size: with answer allocation a problem gets several groups of allocation_unit answers, and the
+    # advantages are then computed over all of a problem's answers (Trainer._generate_and_score_completions).
+    trl_num_generations = config.allocation_unit if allocating else config.num_generations
+    last_scored = {}   # rewards and problems of the latest generation batch, in TRL's order
 
     def correctness_reward(prompts, completions, answer, bucket, problem_index, **unused):
         """1.0 if the completion's last \\boxed{} matches the reference answer, else 0.0. Also records the
@@ -250,6 +281,20 @@ def main():
         for index, reward in zip(problem_index, rewards):
             correct[index] = correct.get(index, 0) + int(reward)
             count[index] = count.get(index, 0) + 1
+        last_scored.update(rewards=rewards, problem_index=list(problem_index))
+        # Mean |advantage| of each problem's answers (SEC's reward), with GRPO's advantage
+        # (r - mean) / (std + 1e-4) over the problem's answers, std with Bessel's correction as in TRL:
+        # for k correct of n, p = k / n, it is 2 p (1 - p) / (sqrt(p (1 - p) n / (n - 1)) + 1e-4).
+        for index in count:
+            n, success = count[index], correct[index] / count[index]
+            mean_abs_advantage = 2 * success * (1 - success) / (math.sqrt(success * (1 - success) * n / max(n - 1, 1)) + 1e-4)
+            task_id = index if per_problem else row_buckets[index]
+            teacher_state.abs_advantage_sums[task_id] += mean_abs_advantage
+            teacher_state.abs_advantage_problems[task_id] += 1
+        # Fraction of problems whose answers all got the same reward (no gradient). Same as TRL's
+        # frac_reward_zero_std, except with answer allocation, where TRL's groups are parts of a problem's answers.
+        trainer._metrics["train"]["frac_problem_zero_std"].append(
+            float(np.mean([correct[index] in (0, count[index]) for index in count])))
         # These answers train the next optimizer step, hence global_step + 1.
         problems_file.write(json.dumps(dict(step=trainer.state.global_step + 1, index=list(count),
                                             correct=[correct[index] for index in count],
@@ -289,7 +334,13 @@ def main():
             bucket_scores = np.where(bucket_counts > 0, teacher_state.bucket_successes / np.maximum(bucket_counts, 1), np.nan)
             for tally in (teacher_state.successes, teacher_state.counts, teacher_state.bucket_successes, teacher_state.bucket_counts):
                 tally[:] = 0
-            if getattr(teacher, "uses_counts", False):   # e.g. per-problem Beta posteriors
+            abs_advantage_problems = teacher_state.abs_advantage_problems.copy()                              # (N,)
+            abs_advantages = np.where(abs_advantage_problems > 0, teacher_state.abs_advantage_sums / np.maximum(abs_advantage_problems, 1), np.nan)
+            teacher_state.abs_advantage_sums[:] = 0
+            teacher_state.abs_advantage_problems[:] = 0
+            if getattr(teacher, "uses_abs_advantages", False):   # SEC
+                teacher.update(abs_advantages)
+            elif getattr(teacher, "uses_counts", False):   # e.g. per-problem Beta posteriors
                 teacher.update(scores, counts=counts)
             elif getattr(teacher, "uses_score_variances", False):
                 teacher.update(scores, score_variances=score_variances)
@@ -329,16 +380,35 @@ def main():
             os.rename(os.path.join(folder, "teacher_state.pkl.tmp"), os.path.join(folder, "teacher_state.pkl"))
             print(f"saved a checkpoint at step {state.global_step} to {folder}")
 
+    def allocate(problems):
+        return teacher.allocate(problems, config.problems_per_step * config.num_generations, config.allocation_unit,
+                                config.allocation_min_answers, config.allocation_max_answers)
+
     class Trainer(GRPOTrainer):
         def _get_train_sampler(self, dataset=None):
             sampler = TeacherSampler(buckets, teacher_state, mini_repeat_count=self.num_generations,
                                      batch_size=self.args.generation_batch_size // self.num_generations,
                                      repeat_count=self.num_iterations * self.args.steps_per_generation, seed=config.seed,
-                                     per_problem=per_problem)
+                                     per_problem=per_problem, allocate=allocate if allocating else None,
+                                     problems_per_step=config.problems_per_step)
             if resume_state is not None and resume_state["sampler"] is not None:
                 sampler.set_state(resume_state["sampler"])
             samplers.append(sampler)
             return sampler
+
+        def _generate_and_score_completions(self, inputs):
+            output = super()._generate_and_score_completions(inputs)
+            if allocating:   # one GRPO group per problem: advantages over all of the problem's answers
+                rewards = torch.tensor(last_scored["rewards"], dtype=torch.float32)          # (answers,)
+                problems = np.asarray(last_scored["problem_index"])                           # (answers,)
+                advantages = torch.zeros_like(rewards)
+                for problem in np.unique(problems):
+                    members = torch.from_numpy(np.flatnonzero(problems == problem))
+                    group = rewards[members]
+                    advantages[members] = (group - group.mean()) / (group.std() + 1e-4)       # std: Bessel, as TRL
+                assert advantages.shape == output["advantages"].shape
+                output["advantages"] = advantages.to(output["advantages"].device, output["advantages"].dtype)
+            return output
 
     answers_per_step = config.problems_per_step * config.num_generations
     grpo_config = GRPOConfig(
@@ -349,7 +419,7 @@ def main():
         warmup_steps=math.ceil(config.warmup_ratio * config.total_train_steps),
         per_device_train_batch_size=config.micro_batch_size,
         gradient_accumulation_steps=answers_per_step // config.micro_batch_size,   # one generation batch per step
-        num_generations=config.num_generations,
+        num_generations=trl_num_generations,
         max_completion_length=config.max_completion_length,
         temperature=config.temperature,
         beta=config.beta,

@@ -1,0 +1,10 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "sec",
+  "bucket_by": "level",
+  "teacher_every": 1,
+  "teacher_kwargs": {
+    "alpha": 0.2,
+    "tau": 1.0
+  }
+}
