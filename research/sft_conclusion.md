@@ -1,0 +1,69 @@
+# SFT setting: results and conclusion (Dec 17, 2026)
+
+Short version: in SFT, no teacher beats ordinary SFT, and the experiments show why. Across all reasonable level
+mixtures, the best one is only 0.4 points above uniform sampling, which is inside seed noise. So even a perfect
+teacher that chooses level mixtures has almost nothing to gain. We stopped running SFT experiments.
+
+## Setup
+- Student: Qwen3-0.6B-Base, which scores 26.2 on the full MATH test (5,000 problems, greedy decoding).
+- Training data: the DART-Math pool (MATH train problems with generated solutions), split into 5 buckets by MATH
+  level. We switched to it because SFT on the 7,500 human-written MATH solutions overfit
+  (MATH-500: 27.2 -> 17.2 after 1,500 steps).
+- Training: `train.py`, 1,000 steps x 32 examples, lr 1e-5, 5% warmup, bf16 mixed precision, 2 seeds per config.
+- Teacher: every 10 steps it observes the validation loss of each level (32 held-out problems per level) and sets
+  the level mixture for the next 10 steps. Configs are in `configs/pgm/`, results in `results/pgm_eval.jsonl`.
+- Evaluation: full MATH test, greedy decoding, about ±0.7 points sampling error per evaluation.
+
+## Results (full MATH test accuracy, mean ± standard error over 2 seeds)
+| mixture or teacher | L1 | L2 | L3 | L4 | L5 | all |
+|---|---|---|---|---|---|---|
+| hard only (L4 + L5), fixed | 77.9 | 60.5 | 49.2 | 35.0 | 16.5 | 41.6 ± 0.1 |
+| proportional to bucket size (ordinary SFT) | 78.7 | 61.7 | 49.1 | 34.3 | 15.7 | 41.5 ± 0.4 |
+| Kalman teacher, full transfer matrix | 79.7 | 61.1 | 48.6 | 34.2 | 15.8 | 41.4 ± 0.0 |
+| uniform over levels | 80.8 | 62.2 | 48.4 | 33.5 | 15.0 | 41.2 ± 0.3 |
+| Kalman teacher, TSCL's absolute learning progress | 78.3 | 61.4 | 47.9 | 33.8 | 15.1 | 40.9 ± 0.4 |
+| TSCL Online, greedy, absolute learning progress | 76.9 | 61.1 | 47.7 | 32.2 | 16.3 | 40.6 ± 0.4 |
+| easy only (L1 + L2), fixed | 78.3 | 61.1 | 45.8 | 30.2 | 13.4 | 39.0 ± 0.7 |
+
+For comparison, ordinary SFT for 3,000 steps (same lr, 20% warmup) reaches 43.0.
+
+An earlier round with the TSCL paper's teachers (Online, Window, Sampling; validation accuracy as the score;
+3,000 steps, 1 seed, MATH-500) gave the same picture: Online 41.8, plain SFT 41.6, Sampling 40.8,
+Window with Boltzmann 40.4, Window greedy 36.6. One MATH-500 evaluation varies by about ±2 points.
+
+## Analysis
+1. **There is almost no room for a level-mixture teacher to win.** The fixed mixtures measure how much the level
+   mixture can matter. Leaving out easy-only, every mixture lands between 41.2 and 41.6. That spread of 0.4 points is
+   smaller than the difference between the two seeds of proportional (0.8) or uniform (0.7). Showing a 0.4 point gain
+   would take many more seeds than we can afford. Only a clearly bad mixture (easy only, -2.2 points) has a
+   visible effect.
+2. **Transfer between levels is one-directional.** Training only on hard problems keeps accuracy on easy test
+   problems almost unchanged (L1 77.9 vs 78.7 for proportional) and helps L4 and L5 slightly. Training only on easy
+   problems hurts L3 to L5 by 2 to 4 points. So hard problems teach what easy problems teach, but not the reverse.
+3. **The Kalman teacher with a transfer matrix learns this, but it doesn't help much.** It starts near uniform and
+   moves toward hard levels (seed 0, last quarter of training: 47% L5, 0% L1). It ties with the best fixed mixture.
+   It doesn't beat that mixture, because the best mixture itself barely beats doing nothing.
+4. **TSCL's learning-progress signal picks the wrong levels.** The validation loss falls fastest on L1 early on, so
+   TSCL Online puts 88% of the first quarter of training on L1. That is close to the easy-only mixture, and it costs
+   about a point compared with ordinary SFT. The greedy teachers from the earlier round behaved the same way: they
+   put about 92% of each window on one level, chosen from noisy changes in the score.
+5. **The amount of training matters more than the mixture.** Going from 1,000 to 3,000 steps of ordinary SFT
+   adds 1.5 points (41.5 -> 43.0), more than any mixture or teacher. This agrees with the literature: Dong et al.
+   2023 find that the amount of SFT data matters more than the mixing ratio, and Jia et al. 2025 find that no SFT
+   curriculum strategy dominates for math.
+6. **Why SFT differs from GRPO.** In SFT every example gives a useful gradient, and solutions at all levels teach
+   the same skills and answer format. In GRPO, a problem whose 8 answers are all right or all wrong gives no
+   gradient, so problem choice decides how much of each batch is wasted. That is why the GRPO setting is the more
+   promising one for a teacher.
+
+## Conclusion for the report
+In SFT of a 0.6B model on MATH, the difficulty-level mixture has at most about 0.4 points of headroom over
+uniform sampling, which is below seed noise. Neither the TSCL paper's teachers nor our Kalman teachers beat
+ordinary SFT. The Kalman teacher with a transfer matrix recovers the correct structure (hard levels transfer to
+easy ones, not the reverse), and TSCL's learning-progress signal is drawn toward the easy level. We present this as
+a measured negative result, together with the headroom analysis, and focus the remaining work on GRPO.
+
+## What could still change this (not planned)
+- Selecting individual examples instead of levels. The literature reports small effects for math SFT.
+- Buckets that differ more than difficulty levels do, for example mixing math with code, or a source of data that
+  actively hurts the model.
