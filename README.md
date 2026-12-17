@@ -105,3 +105,54 @@ and epsilon/N on each other task. Boltzmann (`policy="boltzmann"`) uses p ∝ ex
 scale of Q, i.e. of the score changes. The paper's 4e-4 makes the softmax an argmax for our Q values (~0.01-0.05
 for val accuracy every 50 steps). `tau=0.01` gives a soft mix, e.g. Q = (.019, .006, .022, .016, -.003) ->
 p = (.28, .08, .38, .20, .06). See `configs/tscl_online_boltzmann.json` and `configs/tscl_window_boltzmann.json`.
+
+## Bayesian (PGM) teachers, full-test evaluation, checkpoints
+
+**Kalman-filter teacher** (`teacher: "kalman"`, `pgm_teachers.py`). It keeps a belief over the hidden state of
+the POMDP using a linear-Gaussian state-space model (a Gaussian dynamic Bayesian network):
+
+- **Hidden state:** the true per-task scores, a shared trend `m` (how much each task changes in a round whatever
+  is trained), and an action-effect matrix `D`, where `D[i, j]` is the extra change of task i when training on task j.
+- **Inference:** exact, with a Kalman filter.
+- **Learning:** the noise levels are fitted by EM, with a Rauch-Tung-Striebel smoother as the E-step.
+- **Action:** chosen by Thompson sampling.
+
+Variants (`teacher_kwargs`):
+
+| kwargs | what the teacher maximizes |
+|---|---|
+| `dynamics="trend", use_abs=True` | absolute learning progress (TSCL's signal, filtered instead of fitted on a window) |
+| `dynamics="full"` (+ `warmup_rounds`) | expected one-step gain of the weighted score `w^T s` (`objective_weights`), through the transfer matrix `D` |
+| `dynamics="trend", objective="learnability"` | `p(1-p)` of the predicted success rate |
+
+`teacher_score: "loss"` makes the teacher observe minus the per-level validation loss instead of generation
+accuracy. This is about 40x cheaper (3 s per observation). `teacher: "fixed"` trains on a fixed mixture
+(`teacher_kwargs: {"probs": [...]}`), to measure how much the mixture can matter.
+
+**Full MATH test set.** `eval_vllm.py` evaluates saved models with vLLM on all 5,000 MATH test problems, about
+±0.7 points instead of ±2.2 for MATH-500. It runs in `$SCRATCH/venvs/vllm_trl`. Submit it with
+`sbatch run_eval_vllm.sh results/x.jsonl <model dirs>`.
+
+**SFT experiments**:
+- Submit with `sbatch -J name run_train_eval.sh configs/pgm/<config>.json <seed>`. This trains, saves the model
+  and appends the full-test result to `results/pgm_eval.jsonl`.
+- Summarize with `python research/summarize.py`.
+- Plot what a teacher did with `python research/plot_teacher.py runs/pgm/<run> ...`.
+- Results and conclusion: `research/sft_conclusion.md`. No teacher beats ordinary SFT, and the best fixed level
+  mixture is only 0.4 points above uniform sampling.
+
+**Checkpoints and preemption.** `train.py` saves a checkpoint to `$SCRATCH/pgm-tscl/checkpoints/<run>` every
+`checkpoint_every` (200) steps.
+- **Resuming:** a run that finds its checkpoint resumes from it. That covers the model, optimizer, LR schedule,
+  teacher, sampler and random states, so the interrupted steps are repeated exactly. The log is cut back to the
+  checkpoint's step, and the same wandb run continues.
+- **Finishing:** a finished run writes `runs/.../finished` and deletes its checkpoint.
+- **What the job scripts do:**
+  - They skip training for finished runs.
+  - They retry a failed start up to 5 times.
+  - Venvs on `$SCRATCH` must be installed with `UV_LINK_MODE=copy`. Otherwise their files are hard links to
+    uv's cache, and on the BeeGFS scratch filesystem reading hard-linked files often fails with "No such file
+    or directory" (in a test, 13 of 24 parallel imports failed, and 0 of 24 with a copied venv).
+  - Evaluation skips models already in the results file.
+
+  So a preempted and requeued job just continues.
