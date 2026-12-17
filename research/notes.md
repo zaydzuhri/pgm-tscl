@@ -87,30 +87,87 @@ final-accuracy gains of a few tenths of a point.
   seeds this is not yet a clear win. Learning rates 3e-6 (45.0 at step 200, 1 seed) and 1e-5 (collapse to 13.4)
   did not raise the ceiling of GRPO from the SFT model.
 
-## GRPO from the base model (main comparison, running)
-Qwen3-0.6B-Base scores 26.2. Every config reaches about 47-48 by step 50, including proportional (47.1, 47.5, 48.5),
-so most early gains come from fast format learning that any data gives. Step 100 so far: per-problem Kalman 48.9,
-49.5, 49.1; proportional 48.8 (1 seed). 5 seeds for proportional and per-problem Kalman, 3 for the ablations.
+## GRPO from the base model (main comparison)
+Qwen3-0.6B-Base scores 26.2. Every config reaches about 47-48 by step 50, so most early gains come from fast
+format learning that any data gives. 32 problems x 8 answers per step, lr 1e-6, 200 steps (0.85 of an epoch).
 
-### Base-model results at 16:00 on Dec 17 (mean test accuracy over seeds; seeds at step 200 in brackets)
+### Results at 19:30 on Dec 17 (mean MATH test accuracy over seeds, number of seeds in brackets)
 | config | step 50 | step 100 | step 150 | step 200 | tokens per step |
 |---|---|---|---|---|---|
-| proportional (random problems) | 47.7 | 49.2 | 49.9 | 50.7 (50.4, 51.0) | 173k |
-| uniform over levels | 47.8 | 48.7 | 49.7 | pending | 162k |
-| per-problem Kalman, all features | 47.7 | 49.2 | 50.1 | 50.9 (50.7, 50.1, 51.8) | 151k |
-| per-problem Kalman, level x subject | 47.8 | 48.5 | 49.4 | 50.7 (50.9, 50.4) | 155k |
-| Kalman learnability over levels | 47.9 | 49.0 | 50.3 | 50.1 (50.5, 49.7) | 152k |
-| TSCL Online (greedy, absolute slope) | 47.9 | 48.4 | 49.7 | 50.1 (51.0, 49.3) | 152k |
-| per-problem Beta (MoPPS-like) | 47.0 | 49.0 | 49.4 | pending | 170k |
+| proportional (random problems) | 47.7 (5) | 48.8 (5) | 49.8 (5) | 50.6 (5) | 171k |
+| uniform over levels | 47.8 (2) | 48.7 (2) | 49.7 (2) | 50.6 (2) | 159k |
+| per-problem Kalman, all features | 47.8 (5) | 49.0 (5) | 49.9 (5) | 50.4 (5) | 155k |
+| per-problem Kalman, level x subject only | 47.8 (3) | 48.5 (3) | 49.4 (3) | 50.6 (3) | 153k |
+| Kalman learnability over levels | 47.9 (2) | 49.0 (2) | 50.3 (2) | 50.1 (2) | 158k |
+| TSCL Online (greedy, absolute slope) | 47.9 (2) | 48.4 (2) | 49.7 (2) | 50.1 (2) | 152k |
+| per-problem Beta (MoPPS-like) | 47.0 (3) | 48.6 (3) | 49.4 (3) | 50.0 (3) | 169k |
+| SEC (Chen et al. 2025) | 47.1 (1) | 49.3 (1) | 50.7 (1) | 50.2 (1) | 154k |
+| Knapsack allocation of answers | 47.8 (1) | 48.9 (1) | 48.8 (1) | 49.4 (1) | |
+| gradient-transfer teacher | 48.1 (1) | 49.1 (1) | 49.3 (1) | 50.1 (1) | 165k |
+| hints, random (level x hint ratio) | 39.6 (1) | 45.7 (1) | 47.4 (1) | running | |
+| hints, Kalman learnability | 46.5 (1) | 47.7 (1) | 49.6 (1) | running | |
+| cost-aware per-problem Kalman | 47.5 (1) | running | | | 117k (first 88 steps) |
 
-- The proportional baseline is good: +24.5 points in 200 steps (26.2 -> 50.7), well above our SFT model (43.0),
-  and still rising at step 200 (200 steps x 32 problems is 0.85 of an epoch).
-- At equal steps no teacher is clearly better than proportional. The per-problem Kalman teacher reaches the same
-  accuracy with about 12% fewer tokens and about half the no-gradient groups.
+- At equal steps no teacher is better than random problems: the spread between configs at step 200 (49.4 to
+  50.6) is about the seed spread of one config (proportional: 50.2 to 51.0).
 - Offline success rates of the base model (8 samples per train problem): mean 0.10, never solved 59%, informative
   41% (L1 79% ... L5 16%). R^2 ceiling 0.58; level x subject 0.27, all features 0.37.
-- Running: seeds 3-4 for proportional and per-problem Kalman; 600-step runs (about 2.5 epochs) for both, to see
-  where the baseline plateaus; batch of 8 problems for 400 steps for both.
+
+### Efficiency (research/efficiency.py)
+Interpolated threshold crossings of the mean curve (tokens to reach 47/48/49/50%) move a lot with seed noise:
+SEC gets 0.69 at 50% from one seed's 50.7 at step 150. The curve-shift fit uses every snapshot of every seed:
+each config's accuracy-vs-log-tokens curve is the proportional curve shifted by a token ratio r. With snapshots
+from step 50 on (r < 1 is better, 95% bootstrap interval over seeds):
+
+| config | seeds | r |
+|---|---|---|
+| per-problem Kalman, all features | 5 | 0.87 [0.75, 1.03] |
+| Kalman learnability over levels | 2 | 0.89 [0.73, 1.10] |
+| uniform over levels | 2 | 0.95 [0.83, 1.14] |
+| per-problem Kalman, level x subject | 3 | 0.95 [0.85, 1.07] |
+| TSCL Online | 2 | 0.98 [0.77, 1.32] |
+| SEC | 1 | 0.83 (interval does not cover its own seed noise) |
+| gradient-transfer teacher | 1 | 1.06 |
+| per-problem Beta (MoPPS-like) | 3 | 1.18 [0.93, 1.59] |
+
+So the teachers that predict success save 10-15% of tokens, by picking fewer hopeless problems (whose answers are
+long and often truncated at 1,024 tokens), and the saving is not significant with 5 seeds.
+
+### Round 2: SEC, Knapsack allocation, gradient-transfer teacher (1 seed each)
+- SEC (alpha 0.2, tau 1.0, levels as arms, the paper's 3B math settings): final 50.2. Its paper's own MATH500 gain
+  is 0.4 points at 3B and negative at 7B.
+- Knapsack allocation (random problems, the per-problem Kalman teacher splits 256 answers per step; 2 to 64 per
+  problem): final 49.4. After step 20, 25% of problems get 2 answers (89% of them give no gradient), 43% get 10-16.
+- Gradient-transfer teacher (Kalman-filtered gradient sketches per level, action = predicted improvement of the
+  whole training distribution): final 50.1. The estimated cosine between level gradients is positive for every
+  pair (0.02 to 0.30) and largest for adjacent levels, so it stays close to uniform (probabilities 0.13 to 0.25).
+
+### Hints (partial reference solutions in the prompt, as in QuestA; Dec 17)
+A task is level x hint ratio (0, 25% or 50% of the reference solution before its final sentence), 15 tasks.
+Base model, 8 answers each on 600 random train problems (research run, not in the repo):
+
+| hint | success | solved at least once |
+|---|---|---|
+| none | 10.5% | 40.7% |
+| 25% | 9.4% | 38.2% |
+| 50% | 12.8% | 45.0% |
+| 75% | 17.0% | 53.8% |
+
+The 0.6B base model mostly does not use a partial solution (with 75% given it often still goes off track), so
+hints do not make hard problems learnable. Training on random hints hurts early (39.6 at step 50); with the Kalman
+learnability teacher choosing tasks it is closer to random problems without hints but still behind.
+
+### DeepScaleR (dropped)
+We briefly considered training on DeepScaleR (40k competition problems), where most problems are too hard and
+selection should matter more. Dropped: it changes the training data, needs decontamination against the MATH test
+set (434 problems share their first 60 characters with a test problem), and the 0.6B base model solves only 3.7%
+of MATH level 5 answers, so competition problems would be almost all unsolvable.
+
+### Cost-aware per-problem Kalman teacher (running)
+A second hierarchical regression on the same features predicts each problem's mean log answer length; problems
+are sampled in proportion to (E[p (1 - p)] / expected tokens)^4, the learning signal per generated token. First 88
+steps: 117k tokens per step (random problems 172k, per-problem Kalman 140k), answers 401 tokens on average (579),
+6% truncated (20%), training reward 0.52 (0.28). Step 50: 47.5.
 
 ## Does a teacher need the student's current representation of a problem? (offline check, Dec 17)
 Ridge regression of 8-sample success rates on problem features (5-fold cross-validation), crossing the model
