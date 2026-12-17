@@ -139,12 +139,27 @@ accuracy. This is about 40x cheaper (3 s per observation).
 - Plot what a teacher did with `python research/plot_teacher.py runs/pgm/<run> ...`.
 
 **GRPO** (`train_grpo.py`, TRL + vLLM in `$SCRATCH/venvs/vllm_trl`):
-- **Setup:** RL finetuning of our SFT model on the 7,500 MATH train problems. The reward is 1 for a correct
-  boxed answer, else 0. Each step uses 32 problems × 8 sampled answers.
-- **What the teacher controls and sees:** it chooses the level mixture of the problems. Its observation is the
-  per-level success rate of the sampled answers, which comes at no extra cost.
-- **Running:** submit with `sbatch -J name run_grpo.sh configs/grpo/<config>.json <seed>`. Results go to
-  `results/grpo_eval.jsonl`, and wandb project `pgm-tscl-grpo`.
+- **Setup:** RL finetuning of Qwen3-0.6B-Base (configs `*_base`; the configs without `_base` start from our SFT
+  model) on the 7,500 MATH train problems. The reward is 1 for a correct boxed answer, else 0. Each step uses
+  32 problems × 8 sampled answers, lr 1e-6.
+- **What the teacher controls and sees:** it chooses the problems of each step, either through a mixture over
+  buckets (levels) or problem by problem (`teacher_unit: "problem"`). It observes the success rates of the
+  sampled answers, which come at no extra cost.
+- **Teachers** (`teachers.py`, `pgm_teachers.py`):
+
+  | teacher | unit | idea |
+  |---|---|---|
+  | `kalman` with `objective="learnability"` | levels | Kalman-filtered success rates, prefer p(1-p) |
+  | `problem_kalman` | problems | hierarchical linear-Gaussian regression from problem features, prefer p(1-p) |
+  | `problem_kalman` with `action="allocate"` | problems | random problems; the teacher splits the answers among them (Knapsack RL) |
+  | `problem_beta` | problems | per-problem Beta posteriors (MoPPS-like) |
+  | `sec` | levels | SEC: Boltzmann bandit rewarded by the mean absolute advantage |
+  | `gradient_transfer` | levels | Kalman-filtered sketches of each level's gradient; prefer levels whose gradient best matches the whole training set's |
+
+- **Running:** submit with `sbatch -J name run_grpo.sh configs/grpo/<config>.json <seed>`, adding
+  `--snapshot_every 50` for accuracy-vs-step curves. Results go to `results/grpo_eval.jsonl`, and wandb project
+  `pgm-tscl-grpo`. Plot with `python research/plot_curves.py --configs ... --start_model Qwen3-0.6B-Base`.
+  The running log of results is `research/notes.md`.
 
 **Checkpoints and preemption.** Both training scripts save a checkpoint to `$SCRATCH/pgm-tscl/checkpoints/<run>`
 (`checkpoint_every`: 200 SFT steps or 25 GRPO steps).

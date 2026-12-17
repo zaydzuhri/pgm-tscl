@@ -1,0 +1,12 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "gradient_transfer",
+  "bucket_by": "level",
+  "teacher_every": 2,
+  "teacher_kwargs": {
+    "drift": 0.001,
+    "power": 1.0,
+    "floor": 0.1,
+    "warmup_rounds": 2
+  }
+}
