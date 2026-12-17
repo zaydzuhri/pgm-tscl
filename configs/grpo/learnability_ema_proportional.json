@@ -1,0 +1,5 @@
+{
+  "teacher": "learnability",
+  "teacher_kwargs": {"alpha": 0.3, "policy": "proportional"},
+  "teacher_every": 2
+}

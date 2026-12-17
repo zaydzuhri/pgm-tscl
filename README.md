@@ -106,7 +106,7 @@ scale of Q, i.e. of the score changes. The paper's 4e-4 makes the softmax an arg
 for val accuracy every 50 steps). `tau=0.01` gives a soft mix, e.g. Q = (.019, .006, .022, .016, -.003) ->
 p = (.28, .08, .38, .20, .06). See `configs/tscl_online_boltzmann.json` and `configs/tscl_window_boltzmann.json`.
 
-## Bayesian (PGM) teachers, full-test evaluation, checkpoints
+## Bayesian (PGM) teachers, full-test evaluation, GRPO, checkpoints
 
 **Kalman-filter teacher** (`teacher: "kalman"`, `pgm_teachers.py`). It keeps a belief over the hidden state of
 the POMDP using a linear-Gaussian state-space model (a Gaussian dynamic Bayesian network):
@@ -123,11 +123,10 @@ Variants (`teacher_kwargs`):
 |---|---|
 | `dynamics="trend", use_abs=True` | absolute learning progress (TSCL's signal, filtered instead of fitted on a window) |
 | `dynamics="full"` (+ `warmup_rounds`) | expected one-step gain of the weighted score `w^T s` (`objective_weights`), through the transfer matrix `D` |
-| `dynamics="trend", objective="learnability"` | `p(1-p)` of the predicted success rate |
+| `dynamics="trend", objective="learnability"` | `p(1-p)` of the predicted success rate (for GRPO: the reward variance) |
 
 `teacher_score: "loss"` makes the teacher observe minus the per-level validation loss instead of generation
-accuracy. This is about 40x cheaper (3 s per observation). `teacher: "fixed"` trains on a fixed mixture
-(`teacher_kwargs: {"probs": [...]}`), to measure how much the mixture can matter.
+accuracy. This is about 40x cheaper (3 s per observation).
 
 **Full MATH test set.** `eval_vllm.py` evaluates saved models with vLLM on all 5,000 MATH test problems, about
 ±0.7 points instead of ±2.2 for MATH-500. It runs in `$SCRATCH/venvs/vllm_trl`. Submit it with
@@ -138,14 +137,24 @@ accuracy. This is about 40x cheaper (3 s per observation). `teacher: "fixed"` tr
   and appends the full-test result to `results/pgm_eval.jsonl`.
 - Summarize with `python research/summarize.py`.
 - Plot what a teacher did with `python research/plot_teacher.py runs/pgm/<run> ...`.
-- Results and conclusion: `research/sft_conclusion.md`. No teacher beats ordinary SFT, and the best fixed level
-  mixture is only 0.4 points above uniform sampling.
 
-**Checkpoints and preemption.** `train.py` saves a checkpoint to `$SCRATCH/pgm-tscl/checkpoints/<run>` every
-`checkpoint_every` (200) steps.
+**GRPO** (`train_grpo.py`, TRL + vLLM in `$SCRATCH/venvs/vllm_trl`):
+- **Setup:** RL finetuning of our SFT model on the 7,500 MATH train problems. The reward is 1 for a correct
+  boxed answer, else 0. Each step uses 32 problems × 8 sampled answers.
+- **What the teacher controls and sees:** it chooses the level mixture of the problems. Its observation is the
+  per-level success rate of the sampled answers, which comes at no extra cost.
+- **Running:** submit with `sbatch -J name run_grpo.sh configs/grpo/<config>.json <seed>`. Results go to
+  `results/grpo_eval.jsonl`, and wandb project `pgm-tscl-grpo`.
+
+**Checkpoints and preemption.** Both training scripts save a checkpoint to `$SCRATCH/pgm-tscl/checkpoints/<run>`
+(`checkpoint_every`: 200 SFT steps or 25 GRPO steps).
 - **Resuming:** a run that finds its checkpoint resumes from it. That covers the model, optimizer, LR schedule,
-  teacher, sampler and random states, so the interrupted steps are repeated exactly. The log is cut back to the
-  checkpoint's step, and the same wandb run continues.
+  teacher, sampler and random states. For SFT this repeats the interrupted steps exactly. For GRPO the answers
+  sampled by vLLM after resuming differ, because vLLM's random state is not saved. The log is cut back to the
+  checkpoint's step, and the same wandb run continues. wandb ignores the repeated steps and keeps the values it
+  logged before the interruption.
+- **Names:** GRPO models and checkpoints are named `grpo_<config>_s<seed>`, to keep them apart from SFT runs
+  with the same config name.
 - **Finishing:** a finished run writes `runs/.../finished` and deletes its checkpoint.
 - **What the job scripts do:**
   - They skip training for finished runs.

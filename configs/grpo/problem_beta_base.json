@@ -1,0 +1,13 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "problem_beta",
+  "teacher_unit": "problem",
+  "teacher_kwargs": {
+    "discount": 0.98,
+    "target": 0.5,
+    "round_size": 64,
+    "pool_size": 256,
+    "floor": 0.05
+  },
+  "teacher_every": 2
+}

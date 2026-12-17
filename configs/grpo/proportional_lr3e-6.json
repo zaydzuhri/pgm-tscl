@@ -1,0 +1,5 @@
+{
+  "teacher": "proportional",
+  "teacher_every": 2,
+  "lr": 3e-6
+}
