@@ -1,0 +1,19 @@
+7496 problems, 8 answers each; mean success rate 0.385
+never solved 0.323, always solved 0.113, informative 0.565
+  L1: n=  564 success rate 0.768  never 0.034  always 0.397  informative 0.569
+  L2: n= 1348 success rate 0.621  never 0.078  always 0.229  informative 0.693
+  L3: n= 1590 success rate 0.465  never 0.184  always 0.116  informative 0.700
+  L4: n= 1690 success rate 0.336  never 0.325  always 0.060  informative 0.615
+  L5: n= 2304 success rate 0.135  never 0.630  always 0.011  informative 0.359
+
+noise ceiling on R^2 (binomial noise of 8 samples): 0.893
+
+features                                                R^2  informative among top 25% by predicted p(1-p)
+(all problems)                                               0.565
+level                                                 0.310  0.699   (ridge penalty 10)
+level x subject                                       0.486  0.750   (ridge penalty 10)
+level x subject + lengths                             0.562  0.793   (ridge penalty 10)
+level x subject + lengths + solution loss             0.567  0.798   (ridge penalty 10)
+level x subject + embedding PCA 64                    0.616  0.837   (ridge penalty 100)
+all of the above                                      0.631  0.839   (ridge penalty 10)
+embedding (full, 1024 dims) + all                     0.652  0.845   (ridge penalty 1000)
