@@ -1,5 +1,7 @@
 # SFT setting: results and conclusion (Dec 17, 2026)
 
+The teachers' models and equations are in research/sft_methods.md.
+
 Short version: in SFT, no teacher beats ordinary SFT, and the experiments show why. Across all reasonable level
 mixtures, the best one is only 0.4 points above uniform sampling, which is inside seed noise. So even a perfect
 teacher that chooses level mixtures has almost nothing to gain. The same holds for easy-to-hard curricula and
