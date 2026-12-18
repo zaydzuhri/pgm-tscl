@@ -208,6 +208,16 @@ Qwen3-1.7B-Base: random problems and the cost-aware teacher, 200 steps, 1 seed e
 ## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)
 Question: was "no headroom for a teacher in SFT" specific to level mixtures on MATH?
 
+Related work (checked Dec 18):
+- Wu, Dyer, Neyshabur, "When Do Curricula Work?", ICLR 2021 (arXiv 2012.03107): on standard benchmarks
+  curricula give marginal gains; they help with a limited training time or with noisy labels. Our SFT results
+  match: no gain on clean data (MATH levels, curricula, addition), a large gain with corrupted data.
+- Chen, Hu, Lourie, Cho, Re, "Aioli: A Unified Optimization Framework for Language Model Data Mixing", ICLR 2025
+  (arXiv 2411.05735): most data-mixing methods assume a linear "mixing law" (how training on group j changes the
+  loss of group i) and fail to beat stratified (uniform) sampling consistently; Aioli estimates the law's
+  parameters online during the run. Our transfer-matrix Kalman teacher is a Bayesian (Kalman-filter) version of
+  the same online estimation.
+
 ### Long addition (the TSCL paper's task, for the LLM; `dataset: addition`, configs/addition/)
 "What is a + b?" with both numbers n digits long, answered directly; 8 buckets n = 4, 8, ..., 32; test 250 per n.
 Before training (no few-shot examples): 4 digits 28%, 8 digits 64%, 12 digits 42%, 16 or more 0%.
