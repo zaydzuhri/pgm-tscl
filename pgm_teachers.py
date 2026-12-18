@@ -405,6 +405,8 @@ class ProblemRegressionTeacher:
     so the expected tokens of one answer to problem i are prompt_tokens_i + exp(mu + sigma^2 / 2) (log-normal mean).
     The probability of problem i is then proportional to (E[p_i (1 - p_i)] / expected tokens_i)^power: the learning
     signal per generated token, the ratio by which a greedy knapsack ranks items under a token budget.
+    With use_success_model=False (an ablation), it is proportional to (1 / expected tokens_i)^power: short problems
+    first, whatever their success rate.
     """
     needs_scores = True
     uses_score_variances = True
@@ -413,7 +415,7 @@ class ProblemRegressionTeacher:
                  pca_dims=0, prior_weight_std=0.3, weight_drift_std=0.01, problem_std=0.3, self_effect=0.05,
                  self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, action="select", cost_aware=False,
                  prior_log_length=6.0, length_problem_std=0.3, length_noise_std=0.5, max_completion_tokens=1024,
-                 **unused_kwargs):
+                 use_success_model=True, **unused_kwargs):
         if unused_kwargs:
             raise TypeError(f"ProblemRegressionTeacher got unknown kwargs: {sorted(unused_kwargs)}")
         features = np.load(os.path.expandvars(features_path))
@@ -458,6 +460,8 @@ class ProblemRegressionTeacher:
         self.observed_problems = 0
         # Cost-aware selection: the regression of the mean log answer length (v, c_i) and the prompt lengths.
         self.uses_lengths = cost_aware
+        assert use_success_model or cost_aware, "without the success model the action needs the length model"
+        self.use_success_model = use_success_model
         if cost_aware:
             self.prompt_tokens = features["prompt_tokens"].astype(np.float64)                 # (N,)
             self.length_weight_mean = np.zeros(d)                                             # (d,) posterior mean of v
@@ -472,13 +476,13 @@ class ProblemRegressionTeacher:
     def predict(self):
         """Predictive mean and variance of every problem's success rate at the next round."""
         mean = self.features @ self.weight_mean + self.problem_mean                                  # (N,)
-        weight_variance = np.einsum("nd,de,ne->n", self.features, self.weight_covariance, self.features)  # (N,)
+        weight_variance = np.sum((self.features @ self.weight_covariance) * self.features, axis=1)        # (N,) x_i^T Sigma x_i
         return mean, weight_variance + self.problem_posterior_variance
 
     def expected_tokens(self):
         """Expected tokens (prompt and answer) of one answer to every problem, shape (N,)."""
         log_length_mean = self.features @ self.length_weight_mean + self.length_problem_mean                     # (N,)
-        log_length_variance = (np.einsum("nd,de,ne->n", self.features, self.length_weight_covariance, self.features)
+        log_length_variance = (np.sum((self.features @ self.length_weight_covariance) * self.features, axis=1)
                                + self.length_problem_variance)                                                  # (N,)
         answer_tokens = np.minimum(np.exp(log_length_mean + log_length_variance / 2), self.max_completion_tokens)
         return self.prompt_tokens + answer_tokens
@@ -525,6 +529,8 @@ class ProblemRegressionTeacher:
         mean, variance = self.predict()
         clipped = np.clip(mean, 0, 1)
         learnability = np.clip(clipped * (1 - clipped) - variance, 0, None) + 1e-6               # (N,) E[p (1 - p)]
+        if not getattr(self, "use_success_model", True):
+            learnability = np.ones(N)                                                            # (N,) ablation: length only
         if getattr(self, "uses_lengths", False):
             tokens = self.expected_tokens()                                                       # (N,)
             learnability = learnability / (tokens / tokens.mean())                               # (N,) per token, rescaled

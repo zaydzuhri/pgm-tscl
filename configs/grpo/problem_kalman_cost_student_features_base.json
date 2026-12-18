@@ -1,0 +1,20 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "problem_kalman",
+  "teacher_unit": "problem",
+  "teacher_kwargs": {
+    "features_path": "results/success_rates/Qwen3-0.6B-Base_features.npz",
+    "extra_features": [
+      "lengths"
+    ],
+    "pca_dims": 64,
+    "prior_weight_std": 0.3,
+    "weight_drift_std": 0.01,
+    "problem_std": 0.19,
+    "power": 4.0,
+    "floor": 0.05,
+    "warmup_rounds": 1,
+    "cost_aware": true
+  },
+  "teacher_every": 2
+}
