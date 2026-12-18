@@ -195,14 +195,15 @@ cost-aware teacher (3 seeds), short problems (1) and short-to-long (1).
 | config | seeds | step 200 (seeds) | r |
 |---|---|---|---|
 | cost-aware teacher | 3 | 50.9 | 0.63 [0.55, 0.76] |
-| cost-aware teacher, Thompson sampling selection | 1 | 51.0 | 0.52 |
+| cost-aware teacher, Thompson sampling selection | 3 | 50.0 (51.0, 49.7, 49.4) | 0.68 [0.52, 0.95] |
 | fixed short problems, no model ((1 / reference tokens)^4) | 3 | 50.4 (50.5, 50.3, 50.5) | 0.58 [0.52, 0.70] |
 | short-to-long ordering of all problems | 1 | 50.1 | 0.89 |
 
 Over 200 steps a fixed preference for short problems is as efficient as the learned teacher. The 600-step runs
 (cost-aware x3, fixed short problems, short-to-long, Thompson) test whether the learned teacher keeps improving.
 Thompson selection trains on shorter problems than the power rule (median reference solution 82 tokens vs 103)
-and has more no-gradient problems (35% vs 23%). Seeds 1-2 and a 600-step run of it are running.
+and has more no-gradient problems (35% vs 23%). With 3 seeds it is no better than the power rule (the first seed
+was lucky), so it is dropped; its 600-step run finishes as a data point.
 Qwen3-1.7B-Base: random problems and the cost-aware teacher, 200 steps, 1 seed each (running, 80GB A100s).
 
 ## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)

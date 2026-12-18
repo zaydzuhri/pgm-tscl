@@ -144,6 +144,33 @@ class OnlineTeacher(BanditTeacher):
         self.previous_scores = scores
 
 
+class TargetOnlineTeacher(BanditTeacher):
+    """TSCL Online with a target: the reward of a round is the change in the target score w^T o (objective_weights
+    w over the tasks' scores, e.g. 0 on tasks that are not part of the target), credited only to the task the round
+    trained most (Graves et al. 2017 call this kind of reward target prediction gain). Q is signed, so tasks that
+    make the target worse are avoided. Policy: epsilon-greedy on Q."""
+
+    def __init__(self, *args, objective_weights=None, **kwargs):
+        kwargs.setdefault("use_abs", False)
+        super().__init__(*args, **kwargs)
+        weights = np.ones(self.num_tasks) if objective_weights is None else np.asarray(objective_weights, dtype=np.float64)
+        self.objective_weights = weights / weights.sum()                     # (N,)
+        self.previous_scores = None
+        self.trained_task = None
+
+    def distribution(self):
+        probs = self._policy()
+        self.trained_task = int(np.argmax(probs))
+        return probs
+
+    def update(self, scores):
+        scores = np.asarray(scores, dtype=np.float64)
+        if self.previous_scores is not None and self.trained_task is not None:
+            reward = float(self.objective_weights @ (scores - self.previous_scores))
+            self.Q[self.trained_task] = self.alpha * reward + (1 - self.alpha) * self.Q[self.trained_task]
+        self.previous_scores = scores
+
+
 class NaiveTeacher(BanditTeacher):
     """Algorithm 6: keep the same distribution for K rounds, then use the regression slope of
     those K scores as the reward."""
@@ -406,6 +433,7 @@ class ShortToLongTeacher(Teacher):
 
 
 TEACHERS = {
+    "online_target": TargetOnlineTeacher,
     "moving_window": MovingWindowTeacher,
     "short_to_long": ShortToLongTeacher,
     "short_problems": ShortProblemsTeacher,
