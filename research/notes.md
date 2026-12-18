@@ -246,18 +246,30 @@ At step 500, TSCL Online puts 92% of the batch on the corrupted bucket: its vali
 model learns the style of solutions), which TSCL reads as learning progress. The Kalman teacher puts almost
 nothing there.
 
-| run (seed 0) | corrupted share of training | clean val loss | MATH test |
-|---|---|---|---|
-| ordinary SFT on all data (proportional) | 0.50 | 0.4044 | 36.4 |
-| uniform over the 6 buckets | 0.17 | 0.3977 | 40.7 |
-| TSCL Online (greedy, absolute learning progress of val loss) | 0.50 | 0.4194 | 26.5 |
-| Kalman transfer teacher | 0.05 | 0.3957 | 41.4 |
-| clean data only (`sft_proportional`, seeds 0 and 1) | 0 | 0.3947, 0.3956 | 41.9, 41.1 |
+MATH test accuracy (number of seeds in brackets; corrupted share = share of training examples that were corrupted):
 
-TSCL Online also puts 85% of its clean examples on level 1. The Kalman teacher recovers the clean-data result.
-Running: seeds 1-2 (proportional, uniform, Kalman), seed 1 of TSCL Online, and a harder version with the corrupted
-examples split into 5 buckets (`mismatched_buckets: 5`, so uniform over the 10 buckets also trains 50% on
-corrupted data).
+| method | 1 corrupted bucket (6 buckets) | corrupted share | 5 corrupted buckets (10 buckets) | corrupted share |
+|---|---|---|---|---|
+| ordinary SFT on all data | 36.9 (3: 36.4, 37.2, 37.1) | 0.50 | (same data) 36.9 | 0.50 |
+| uniform over buckets | 40.8 (3: 40.7, 40.9, 40.7) | 0.17 | 36.3 (1) | 0.51 |
+| TSCL Online (abs. learning progress of each bucket's val loss) | 26.5, 39.4 (2) | 0.50, 0.28 | 38.6 (1) | 0.41 |
+| TSCL Online with a target reward (`online_target`) | 40.0 (1) | 0.47 | 40.1 (1) | 0.47 |
+| Kalman transfer teacher | 41.0 (3: 41.4, 41.1, 40.5) | 0.03-0.05 | 40.4 (1) | 0.29 |
+| clean data only (`sft_proportional`) | 41.5 (2: 41.9, 41.1) | 0 | 41.5 | 0 |
+
+- TSCL Online is drawn to corrupted buckets: their own val loss keeps falling (the model learns the style of
+  solutions), which TSCL reads as learning progress, while the clean levels' val losses rise. Seed 0 ends near
+  the base model (26.5). It also puts 70-85% of its clean examples on level 1.
+- TSCL Online with a target reward (the change in the clean levels' val loss, credited to the bucket the round
+  trained most, as in Graves et al. 2017's target prediction gain) still trains about half on corrupted data,
+  but ends at 40.0-40.1, far above ordinary SFT with the same share. Its clean examples go almost all to one hard
+  level (87-92% on level 4 or 5), and its corrupted examples come early in training, when they still lower the
+  clean val loss (they teach the style of solutions); the corruption seems to hurt most late in training.
+- The Kalman teacher learns the effect of each bucket on the clean levels (a negative value for every corrupted
+  bucket) and stays near the clean-data result. With 5 corrupted buckets it needs about 600 steps to learn all
+  five effects (29% corrupted overall, 1% in the last 100 steps).
+- Against uniform sampling the gain is small with 1 corrupted bucket (uniform only trains 17% on it, +0.2) and
+  large with 5 (+4.1, 1 seed; seeds 1-2 running for uniform, both TSCL variants and the Kalman teacher).
 
 ### Easy-to-hard curricula on MATH (configs/curriculum/)
 A window over levels moving from level 1 to level 5 during training (`moving_window`, width 1 level), and the
@@ -265,8 +277,9 @@ reverse. Easy to hard 41.8, hard to easy 41.6; proportional is 41.5 +- 0.4 (2 se
 levels doesn't matter either, so the "no headroom" conclusion covers curricula as well as fixed mixtures.
 
 ### Multiplication (configs/multiplication/, n x n digits, n = 1..8, 2,000 steps)
-Answering directly, the model doesn't learn 3 x 3 digits or more in this budget (3 x 3 stays at 7-9%, 4 x 4 and
-more at 0-1%), so only 1 x 1 and 2 x 2 change and no teacher can matter. Results pending.
+Answering directly, the model doesn't learn 3 x 3 digits or more in this budget (3 x 3 reaches 10-15%, 4 x 4 and
+more 0-2%), so only 1 x 1 and 2 x 2 change and no teacher can matter. Test accuracy at step 2000: uniform 25.9,
+TSCL Online 26.8, TSCL Sampling 26.6, Kalman transfer 26.5, Kalman learnability 26.2, short-to-long 26.0.
 
 ### SFT: how often the teacher acts (running)
 TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
