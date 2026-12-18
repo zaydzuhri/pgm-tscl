@@ -204,7 +204,15 @@ Over 200 steps a fixed preference for short problems is as efficient as the lear
 Thompson selection trains on shorter problems than the power rule (median reference solution 82 tokens vs 103)
 and has more no-gradient problems (35% vs 23%). With 3 seeds it is no better than the power rule (the first seed
 was lucky), so it is dropped; its 600-step run finishes as a data point.
-Qwen3-1.7B-Base: random problems and the cost-aware teacher, 200 steps, 1 seed each (running, 80GB A100s).
+Qwen3-1.7B-Base (200 steps, 1 seed each, same teacher settings and problem features as for 0.6B):
+
+| config | step 50 | 100 | 150 | 200 | tokens per step | no-gradient | truncated | r |
+|---|---|---|---|---|---|---|---|---|
+| random problems | 60.7 | 62.0 | 63.2 | 64.5 | 171k | 0.47 | 0.122 | 1 |
+| cost-aware teacher | 61.2 | 62.1 | 63.2 | 64.1 | 152k | 0.28 | 0.075 | 0.91 |
+
+The teacher removes the same share of no-gradient problems, but the saving in tokens is smaller than for 0.6B
+(0.63): fewer of the larger model's answers are truncated, so long hopeless answers cost less.
 
 ## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)
 Question: was "no headroom for a teacher in SFT" specific to level mixtures on MATH?
