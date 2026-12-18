@@ -214,6 +214,19 @@ Qwen3-1.7B-Base (200 steps, 1 seed each, same teacher settings and problem featu
 The teacher removes the same share of no-gradient problems, but the saving in tokens is smaller than for 0.6B
 (0.63): fewer of the larger model's answers are truncated, so long hopeless answers cost less.
 
+### 600-step comparison (Dec 18, 03:50; short problems seeds 1-2, short-to-long and Thompson still running)
+| step | 200 | 300 | 400 | 500 | 600 | tokens at 600 | r (600 steps) |
+|---|---|---|---|---|---|---|---|
+| random problems (3) | 50.7 | 51.7 | 51.8 | 52.1 | 52.2 | 98.3M | 1 |
+| per-problem Kalman (3) | 50.8 | 51.4 | 51.5 | 52.7 | 52.9 | 94.2M | 0.78 [0.67, 0.98] |
+| cost-aware (3) | 50.6 | 51.3 | 51.9 | 51.7 | 52.5 (51.9, 52.6, 53.1) | 80.5M | 0.70 [0.59, 0.92] |
+| fixed short problems (1; seeds 1-2 at step 300: 50.7, 50.7) | 50.3 | 50.8 | 51.3 | 51.1 | 51.6 | 55.2M | never reaches 52 |
+| short-to-long ordering (1) | 50.7 | 51.1 | 52.1 | 51.3 | | | |
+| cost-aware, Thompson (1) | 49.8 | 50.6 | 50.9 | 51.4 | | | |
+
+The fixed preference for short problems is cheap early but stalls below random problems; the learned teachers
+keep improving. Tokens to reach 52.0: random 78.0M, per-problem Kalman 69.2M, cost-aware 71.1M.
+
 ## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)
 Question: was "no headroom for a teacher in SFT" specific to level mixtures on MATH?
 
