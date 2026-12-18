@@ -278,11 +278,13 @@ MATH test accuracy (number of seeds in brackets; corrupted share = share of trai
 | method | 1 corrupted bucket (6 buckets) | corrupted share | 5 corrupted buckets (10 buckets) | corrupted share |
 |---|---|---|---|---|
 | ordinary SFT on all data | 36.9 (3: 36.4, 37.2, 37.1) | 0.50 | (same data) 36.9 | 0.50 |
-| uniform over buckets | 40.8 (3: 40.7, 40.9, 40.7) | 0.17 | 36.3 (1) | 0.51 |
-| TSCL Online (abs. learning progress of each bucket's val loss) | 26.5, 39.4 (2) | 0.50, 0.28 | 38.6 (1) | 0.41 |
-| TSCL Online with a target reward (`online_target`) | 40.0 (1) | 0.47 | 40.1 (1) | 0.47 |
-| Kalman transfer teacher | 41.0 (3: 41.4, 41.1, 40.5) | 0.03-0.05 | 40.4 (1) | 0.29 |
+| uniform over buckets | 40.8 (3: 40.7, 40.9, 40.7) | 0.17 | 37.3 (3: 36.3, 38.0, 37.6) | 0.50 |
+| TSCL Online (abs. learning progress of each bucket's val loss) | 26.5, 39.4 (2) | 0.50, 0.28 | 39.2 (3: 38.6, 39.1, 40.0) | 0.27-0.41 |
+| TSCL Online with a target reward (`online_target`) | 40.0 (1) | 0.47 | 40.0 (2: 40.1, 39.9) | 0.45-0.47 |
+| Kalman transfer teacher | 41.0 (3: 41.4, 41.1, 40.5) | 0.03-0.05 | 40.4 (3: 40.4, 40.4, 40.3) | 0.22-0.29 |
 | clean data only (`sft_proportional`) | 41.5 (2: 41.9, 41.1) | 0 | 41.5 | 0 |
+
+Figure: research/figures/sft_noisy.png.
 
 - TSCL Online is drawn to corrupted buckets: their own val loss keeps falling (the model learns the style of
   solutions), which TSCL reads as learning progress, while the clean levels' val losses rise. Seed 0 ends near
@@ -296,7 +298,12 @@ MATH test accuracy (number of seeds in brackets; corrupted share = share of trai
   bucket) and stays near the clean-data result. With 5 corrupted buckets it needs about 600 steps to learn all
   five effects (29% corrupted overall, 1% in the last 100 steps).
 - Against uniform sampling the gain is small with 1 corrupted bucket (uniform only trains 17% on it, +0.2) and
-  large with 5 (+4.1, 1 seed; seeds 1-2 running for uniform, both TSCL variants and the Kalman teacher).
+  clear with 5 (+3.1, 3 seeds each; seed spread 0.1 for the Kalman teacher, 0.9 for uniform).
+
+### SFT: how often TSCL Online acts (3,000 steps, Boltzmann, val accuracy as the score; 1 seed each)
+Teacher acting every 50 steps (the existing run) 41.9; every 100 steps 41.8; every 200 steps 42.1; every 10 steps
+running (slow: val accuracy is measured every 10 steps). Ordinary SFT 43.0. Slower teacher updates don't bring
+TSCL closer to SFT in a clear way.
 
 ### Easy-to-hard curricula on MATH (configs/curriculum/)
 A window over levels moving from level 1 to level 5 during training (`moving_window`, width 1 level), and the
@@ -308,9 +315,8 @@ Answering directly, the model doesn't learn 3 x 3 digits or more in this budget 
 more 0-2%), so only 1 x 1 and 2 x 2 change and no teacher can matter. Test accuracy at step 2000: uniform 25.9,
 TSCL Online 26.8, TSCL Sampling 26.6, Kalman transfer 26.5, Kalman learnability 26.2, short-to-long 26.0.
 
-### SFT: how often the teacher acts (running)
-TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
-10, 100 and 200 steps (`configs/teacher_every/`); the existing run acting every 50 steps scored 41.9 (SFT 43.0).
+### SFT: how often the teacher acts
+See "SFT: how often TSCL Online acts" above (configs in `configs/teacher_every/`).
 
 ### DeepScaleR (dropped)
 We briefly considered training on DeepScaleR (40k competition problems), where most problems are too hard and

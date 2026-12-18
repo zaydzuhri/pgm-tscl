@@ -80,8 +80,9 @@ notes.md ("SFT experiments, night of Dec 17-18").
 With one corrupted bucket as large as all clean data (MATH test accuracy, 3 seeds unless noted):
 ordinary SFT on all data 36.9; uniform over the 6 buckets 40.8; TSCL Online 26.5 and 39.4 (2 seeds);
 TSCL Online with a target reward 40.0 (1 seed); Kalman transfer teacher 41.0; clean data only 41.5.
-With the corrupted examples split into 5 buckets (so uniform sampling also trains 50% on them; 1 seed so far):
-uniform 36.3; TSCL Online 38.6; TSCL Online with a target reward 40.1; Kalman transfer teacher 40.4.
+With the corrupted examples split into 5 buckets (so uniform sampling also trains 50% on them; 3 seeds unless
+noted): uniform 37.3; TSCL Online 39.2; TSCL Online with a target reward 40.0 (2 seeds); Kalman transfer teacher
+40.4 (40.4, 40.4, 40.3). Figure: research/figures/sft_noisy.png.
 
 So, in SFT, a teacher choosing among buckets helps only when some buckets hurt the model. This matches Wu, Dyer
 and Neyshabur (ICLR 2021), who find that curricula give marginal gains on clean data and help with noisy labels

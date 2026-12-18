@@ -75,33 +75,38 @@ def plot_grpo(configs, out, start_accuracy, eval_path):
 
 
 def plot_noisy(out, eval_path, clean_names):
-    """Dot plot: one row per method, each seed a small dot, the mean a large dot with its value."""
+    """Dot plots, one panel per setting (1 or 5 corrupted buckets): one row per method, each seed a small dot, the
+    mean a large dot with its value. Ordinary SFT trains on the same data in both settings."""
     accuracy = {}
     for line in open(eval_path):
         record = json.loads(line)
         accuracy[record["name"]] = 100 * record["accuracy"]
-    methods = [("noisy_sft_proportional", "ordinary SFT on all data"), ("noisy_uniform", "uniform over buckets"),
-               ("noisy_online_greedy_abs_loss", "TSCL Online"), ("noisy_kalman_full_loss", "Kalman transfer teacher")]
-    figure, axis = plt.subplots(figsize=(6.4, 2.9), dpi=200)
-    style(axis)
-    axis.grid(False, axis="y")
+    methods = [("sft_proportional", "ordinary SFT on all data"), ("uniform", "uniform over buckets"),
+               ("online_greedy_abs_loss", "TSCL Online"), ("online_target_loss", "TSCL Online, target reward"),
+               ("kalman_full_loss", "Kalman transfer teacher")]
+    panels = [("noisy", "1 corrupted bucket (6 buckets)"), ("noisy5", "5 corrupted buckets (10 buckets)")]
+    figure, axes = plt.subplots(1, 2, figsize=(9.6, 3.4), dpi=200, sharey=True)
     clean = [accuracy[name] for name in clean_names if name in accuracy]
-    references = [(26.24, "base model"), (np.mean(clean), "clean data only")] if clean else [(26.24, "base model")]
-    for value, label in references:
-        axis.axvline(value, color=AXIS, linewidth=1, linestyle="--", zorder=1)
-        axis.text(value, -0.75, f"{label}: {value:.1f}", ha="center", va="center", color=SECONDARY_INK, fontsize=8)
-    for row, (prefix, label) in enumerate(methods):
-        values = [value for name, value in accuracy.items() if re.fullmatch(rf"{prefix}_s\d+", name)]
-        if not values:
-            continue
-        axis.scatter(values, np.full(len(values), row), s=16, color=SERIES[0], alpha=0.5, zorder=2, linewidths=0)
-        axis.scatter([np.mean(values)], [row], s=70, color=SERIES[0], edgecolors="white", linewidths=1.5, zorder=3)
-        axis.text(np.mean(values) + 0.45, row, f"{np.mean(values):.1f}", ha="left", va="center", color=PRIMARY_INK, fontsize=8.5)
-    axis.set_yticks(range(len(methods)), [label for _, label in methods], fontsize=9, color=PRIMARY_INK)
-    axis.set_ylim(-1.0, len(methods) - 0.5)
-    axis.invert_yaxis()
-    axis.set_xlim(24, 44)
-    axis.set_xlabel("MATH test accuracy (%); small dots are seeds", color=SECONDARY_INK, fontsize=9.5)
+    for axis, (setting, title) in zip(axes, panels):
+        style(axis)
+        axis.grid(False, axis="y")
+        for value, label in [(26.24, "base model"), (np.mean(clean), "clean data only")]:
+            axis.axvline(value, color=AXIS, linewidth=1, linestyle="--", zorder=1)
+            axis.text(value, -0.85, f"{label}: {value:.1f}", ha="center", va="center", color=SECONDARY_INK, fontsize=7.5)
+        for row, (method, label) in enumerate(methods):
+            prefix = "noisy" if method == "sft_proportional" else setting
+            values = [value for name, value in accuracy.items() if re.fullmatch(rf"{prefix}_{method}_s\d+", name)]
+            if not values:
+                continue
+            axis.scatter(values, np.full(len(values), row), s=16, color=SERIES[0], alpha=0.5, zorder=2, linewidths=0)
+            axis.scatter([np.mean(values)], [row], s=70, color=SERIES[0], edgecolors="white", linewidths=1.5, zorder=3)
+            axis.text(max(values) + 0.5, row, f"{np.mean(values):.1f}", ha="left", va="center", color=PRIMARY_INK, fontsize=8.5)
+        axis.set_yticks(range(len(methods)), [label for _, label in methods], fontsize=9, color=PRIMARY_INK)
+        axis.set_ylim(-1.2, len(methods) - 0.5)
+        axis.set_xlim(24, 45)
+        axis.set_title(title, color=PRIMARY_INK, fontsize=10)
+        axis.set_xlabel("MATH test accuracy (%); small dots are seeds", color=SECONDARY_INK, fontsize=9)
+    axes[0].invert_yaxis()
     figure.tight_layout()
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     figure.savefig(out)
