@@ -1,0 +1,11 @@
+{
+  "teacher": "kalman",
+  "teacher_kwargs": {
+    "dynamics": "trend",
+    "objective": "learnability",
+    "prior_gain_std": 0.02,
+    "score_drift_std": 0.01,
+    "trend_discount": 0.9,
+    "use_score_variances": true
+  }
+}

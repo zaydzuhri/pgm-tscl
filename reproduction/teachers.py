@@ -29,6 +29,7 @@ buffers noted in _slopes.
 Paper notation: Q (expected return per task), alpha (EMA learning rate), tau (Boltzmann temperature),
 K (buffer/window length), D (buffer of recent rewards).
 """
+import os
 from collections import deque
 
 import numpy as np
@@ -259,6 +260,20 @@ TEACHERS = {
     "window": WindowTeacher,
     "sampling": SamplingTeacher,
 }
+
+
+def make_kalman_teacher(num_tasks, seed=0, **kwargs):
+    """The Kalman (linear-Gaussian state-space) teacher of the LLM experiments, ../pgm_teachers.py, unchanged.
+    Loaded from its file path so that the parent folder's teachers.py and data.py don't shadow this folder's."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pgm_teachers.py")
+    spec = importlib.util.spec_from_file_location("pgm_teachers", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.LinearGaussianTeacher(num_tasks, seed=seed, **kwargs)
+
+
+TEACHERS["kalman"] = make_kalman_teacher
 
 
 def make_teacher(name, num_tasks, seed=0, **kwargs) -> Teacher:

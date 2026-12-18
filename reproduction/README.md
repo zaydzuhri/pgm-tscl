@@ -80,6 +80,22 @@ eye off its Figure 3, means over 3 seeds):
 At epoch ~8,700, uniform sampling had learned only up to 4-digit numbers, and the combined manual
 curriculum up to 6-digit. The paper has uniform not solving within 20,000 epochs.
 
+### Kalman teachers on this task (Dec 18, 2026; `configs/kalman_*.json`)
+The Kalman teacher of the LLM experiments (`../pgm_teachers.py`, `LinearGaussianTeacher`, unchanged; the score
+variances are binomial, p (1 - p) / (validation problems of the task)). Rounds until validation accuracy > 99%:
+
+| Teacher | seed 0 | seed 1 | seed 2 |
+| --- | --- | --- | --- |
+| TSCL Online ε-greedy (abs), for comparison | 4,476 | 5,686 | 4,543 |
+| Kalman, learnability p (1 - p) of the predicted score (`kalman_learnability`) | 5,166 | 8,069 | 5,436 |
+| Kalman, absolute learning progress, the Bayesian version of TSCL Online (`kalman_trend_abs`) | 9,793 | running | 13,477 |
+| Kalman, full transfer matrix, objective = mean accuracy (`kalman_full`) | running | running | running |
+
+All Kalman teachers solve the task, which uniform sampling does not do in 20,000 rounds, but none is faster
+than TSCL Online. The learnability teacher is in TSCL's range. Thompson sampling from the posterior explores more
+than TSCL's ε-greedy rule, which costs rounds here, and the transfer-matrix model has 81 action effects to learn
+before it can rank the tasks.
+
 `figures/figure4_<run>.png` is the paper's Figure 4 (task distribution over time) for each finished
 run, with the per-task validation accuracy underneath. Every TSCL teacher shows the paper's pattern:
 it moves from short to long numbers, one length at a time, and keeps a small share on the lengths

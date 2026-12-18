@@ -1,0 +1,11 @@
+{
+  "teacher": "kalman",
+  "teacher_kwargs": {
+    "dynamics": "full",
+    "shared_trend": true,
+    "warmup_rounds": 9,
+    "trend_discount": 0.9,
+    "action_discount": 0.995,
+    "use_score_variances": true
+  }
+}

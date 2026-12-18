@@ -266,7 +266,16 @@ def main():
     # o_0: score every task once before training, so the first reward (a score change) can be computed.
     task_probs = np.full(num_tasks, 1.0 / num_tasks)   # only logged with o_0; no batch is drawn from it
     scores, val_accuracy = observe_and_log(task_probs)
-    teacher.update(scores)
+    # The Kalman teachers (../pgm_teachers.py) also take the sampling variance of each score: binomial,
+    # p (1 - p) / (validation problems of the task), with p clipped to [0.05, 0.95].
+    val_counts = torch.bincount(val_task_ids, minlength=num_tasks).cpu().numpy()             # (N,)
+    def update_teacher(scores, train_accuracy=None):
+        if getattr(teacher, "uses_score_variances", False):
+            clipped = np.clip(scores, 0.05, 0.95)
+            teacher.update(scores, score_variances=clipped * (1 - clipped) / val_counts)
+        else:
+            teacher.update(scores, train_accuracy)
+    update_teacher(scores)
     # Action a_0: the Teacher's first distribution over the N tasks. It is kept until the next Teacher timestep.
     task_probs = teacher.distribution()                                        # (N,) sums to 1
     task_probs_tensor = torch.tensor(task_probs, dtype=torch.float32, device=device)
@@ -317,7 +326,7 @@ def main():
                     break
             if config.plot_every and teacher_step % config.plot_every == 0:
                 draw_figure4()
-            teacher.update(scores, train_accuracy)
+            update_teacher(scores, train_accuracy)
             task_probs = teacher.distribution()                                # (N,) sums to 1
             task_probs_tensor = torch.tensor(task_probs, dtype=torch.float32, device=device)
 

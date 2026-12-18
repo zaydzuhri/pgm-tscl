@@ -1,0 +1,9 @@
+{
+  "teacher": "kalman",
+  "teacher_kwargs": {
+    "dynamics": "trend",
+    "use_abs": true,
+    "trend_discount": 0.9,
+    "use_score_variances": true
+  }
+}
