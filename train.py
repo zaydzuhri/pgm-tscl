@@ -70,7 +70,8 @@ class Config:
     teacher_kwargs: dict = field(default_factory=dict)   # e.g. {"K": 10, "alpha": 0.1, "epsilon": 0.1}
     teacher_every: int = 10             # optimizer steps between Teacher timesteps (observe o_t, pick a new a_t)
     teacher_score: str = "accuracy"     # what the Teacher observes per task: "accuracy" (greedy generation on the
-                                        # val problems, slow) or "loss" (minus the validation loss, about 40x cheaper)
+                                        # val problems, slow), "loss" (minus the validation loss, about 40x cheaper),
+                                        # or "accuracy_and_loss" (both, each change counted equally; AccuracyAndLossScore)
     always_score: bool = False          # also score baselines every teacher_every steps (only for plotting learning curves)
     # --- Training budget (keep these identical across runs you compare) ---
     total_train_steps: int = 500        # optimizer steps in the whole run
@@ -243,6 +244,42 @@ def evaluate_loss(model, tokenizer, encoded_buckets, config, device, autocast):
 
 
 # ----------------------------------------------------------------------------- checkpointing (resume after preemption)
+class AccuracyAndLossScore:
+    """teacher_score="accuracy_and_loss": validation accuracy and validation loss combined into one score per task.
+
+    The Teacher's reward is a change in score, so the combined score is built from changes. Each round,
+        change in score = change in accuracy - w_t * change in loss,       w_t = RMS(accuracy changes) / RMS(loss changes)
+    so that both signals count equally. RMS is a running root mean square of the per-round changes over all tasks
+    (exponential moving average with smoothing 0.1, like TSCL's Q). It has to be running because the loss falls
+    about 10x faster early in training than late, while the accuracy changes (mostly the sampling noise of 32
+    validation problems) stay about the same size. The score is the running sum of the combined changes."""
+
+    def __init__(self, smoothing=0.1):
+        self.smoothing = smoothing
+        self.previous_accuracy = self.previous_loss = None             # (N,) each
+        self.accuracy_mean_square = self.loss_mean_square = None       # running mean squares of the changes
+        self.loss_weight = None                                        # w_t
+        self.score = None                                              # (N,)
+
+    def update(self, accuracy, loss):
+        """accuracy (N,), loss (N,) of the current round -> combined score (N,)."""
+        if self.previous_accuracy is None:
+            self.score = np.array(accuracy, dtype=np.float64)          # starting point; only its changes matter
+        else:
+            accuracy_change = accuracy - self.previous_accuracy        # (N,)
+            loss_change = loss - self.previous_loss                    # (N,)
+            if self.accuracy_mean_square is None:
+                self.accuracy_mean_square = float(np.mean(accuracy_change ** 2))
+                self.loss_mean_square = float(np.mean(loss_change ** 2))
+            else:
+                self.accuracy_mean_square += self.smoothing * (float(np.mean(accuracy_change ** 2)) - self.accuracy_mean_square)
+                self.loss_mean_square += self.smoothing * (float(np.mean(loss_change ** 2)) - self.loss_mean_square)
+            self.loss_weight = float(np.sqrt(self.accuracy_mean_square / max(self.loss_mean_square, 1e-12)))
+            self.score = self.score + accuracy_change - self.loss_weight * loss_change
+        self.previous_accuracy, self.previous_loss = np.array(accuracy), np.array(loss)
+        return self.score
+
+
 def find_checkpoint(path):
     """The checkpoint folder to resume from, or None. <path>.old is the previous checkpoint, which is only left
     alone if the job was killed in the middle of swapping a new checkpoint in."""
@@ -384,6 +421,8 @@ def main():
                                  encode=lambda example, task_id: data.encode(tokenizer, example, config.max_len, task_id))
     teacher = teachers.make_teacher(config.teacher, num_tasks, bucket_sizes, seed=config.seed, **config.teacher_kwargs)
     use_scores = teacher.needs_scores or config.always_score
+    assert config.teacher_score in ("accuracy", "loss", "accuracy_and_loss"), config.teacher_score
+    accuracy_and_loss = AccuracyAndLossScore() if config.teacher_score == "accuracy_and_loss" else None
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
     num_warmup_steps = math.ceil(config.warmup_ratio * config.total_train_steps)
@@ -446,15 +485,20 @@ def main():
         Teachers with uses_score_variances (the Kalman teachers) also get the sampling variance of each score."""
         nonlocal teacher_eval_examples
         start_time = time.time()
-        if config.teacher_score == "loss":
+        extra_fields = {}
+        if config.teacher_score in ("loss", "accuracy_and_loss"):
             per_task_loss, _, per_task_standard_error = evaluate_loss(model, tokenizer, val_encoded, config, device, autocast)
             scores = -per_task_loss                                                                       # (N,) higher is better
             score_variances = per_task_standard_error ** 2                                                # (N,)
-        else:
+        if config.teacher_score in ("accuracy", "accuracy_and_loss"):
             val_correct = np.array(evaluate_accuracy(model, tokenizer, val_examples, config, device))  # (N * n_val,) bool
             scores = np.array([val_correct[val_task_ids == task_id].mean() for task_id in range(num_tasks)])  # (N,) one accuracy per task
             counts = np.array([(val_task_ids == task_id).sum() for task_id in range(num_tasks)])          # (N,)
             score_variances = np.clip(scores, 0.05, 0.95) * (1 - np.clip(scores, 0.05, 0.95)) / counts   # (N,) binomial
+        if accuracy_and_loss is not None:
+            extra_fields = dict(val_accuracy=scores.tolist(), val_loss=per_task_loss.tolist())
+            scores = accuracy_and_loss.update(scores, per_task_loss)                                     # (N,)
+            extra_fields["loss_weight"] = accuracy_and_loss.loss_weight
         teacher_eval_examples += len(val_examples)
         print(f"[teacher] round {teacher_step} scores={np.round(scores, 4).tolist()} ({time.time() - start_time:.0f}s)")
         if getattr(teacher, "uses_score_variances", False):
@@ -462,7 +506,7 @@ def main():
         else:
             teacher.update(scores)
         log("round", round=teacher_step, **counters(), scores=scores.tolist(), score_variances=score_variances.tolist(),
-            names=task_data.names, **teacher.state())
+            names=task_data.names, **extra_fields, **teacher.state())
 
     start_step = 0
     if run_state is not None:
@@ -474,6 +518,7 @@ def main():
         scheduler.load_state_dict(training_state["scheduler"])
         del training_state
         teacher = run_state["teacher"]
+        accuracy_and_loss = run_state.get("accuracy_and_loss", accuracy_and_loss)
         sampler.__dict__.update(run_state["sampler"])
         start_step, teacher_step = run_state["step"], run_state["teacher_step"]
         examples, tokens, teacher_eval_examples = run_state["examples"], run_state["tokens"], run_state["teacher_eval_examples"]
@@ -551,6 +596,7 @@ def main():
             save_checkpoint(checkpoint_folder, model, optimizer, scheduler, dict(
                 step=step, teacher_step=teacher_step, examples=examples, tokens=tokens,
                 teacher_eval_examples=teacher_eval_examples, task_probs=task_probs, teacher=teacher,
+                accuracy_and_loss=accuracy_and_loss,
                 sampler={key: value for key, value in sampler.__dict__.items() if key not in ("buckets", "encode")},
                 numpy_random_state=np.random.get_state(), torch_random_state=torch.get_rng_state(),
                 cuda_random_states=torch.cuda.get_rng_state_all() if device == "cuda" else None,
