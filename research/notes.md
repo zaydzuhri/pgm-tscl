@@ -227,6 +227,20 @@ The teacher removes the same share of no-gradient problems, but the saving in to
 The fixed preference for short problems is cheap early but stalls below random problems; the learned teachers
 keep improving. Tokens to reach 52.0: random 78.0M, per-problem Kalman 69.2M, cost-aware 71.1M.
 
+Why the fixed rule stalls: share of trained problems whose 8 answers were all right / all wrong (no gradient
+either way), all seeds so far:
+
+| config | steps 1-200 | steps 201-400 | steps 401-600 |
+|---|---|---|---|
+| random problems | 0.14 / 0.34 | 0.27 / 0.26 | 0.30 / 0.26 |
+| per-problem Kalman | 0.11 / 0.13 | 0.15 / 0.11 | 0.17 / 0.09 |
+| cost-aware | 0.15 / 0.09 | 0.22 / 0.09 | 0.23 / 0.08 |
+| fixed short problems | 0.38 / 0.07 | 0.66 / 0.04 | 0.73 / 0.04 |
+| short-to-long ordering | 0.12 / 0.23 | 0.30 / 0.23 | 0.33 / 0.25 |
+
+The short problems are soon always solved, so in the last 200 steps 77% of the fixed rule's problems give no
+gradient. The learned teachers follow the Student's success rates and keep the no-gradient share near 25-31%.
+
 ## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)
 Question: was "no headroom for a teacher in SFT" specific to level mixtures on MATH?
 
