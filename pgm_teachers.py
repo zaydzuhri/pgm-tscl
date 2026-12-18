@@ -407,6 +407,11 @@ class ProblemRegressionTeacher:
     signal per generated token, the ratio by which a greedy knapsack ranks items under a token budget.
     With use_success_model=False (an ablation), it is proportional to (1 / expected tokens_i)^power: short problems
     first, whatever their success rate.
+
+    Selection by Thompson sampling (selection="thompson"), instead of the power rule above: draw one sample of
+    (w, b) (and of (v, c) if cost_aware) from the posterior, compute every problem's sampled learnability
+    p_i (1 - p_i) (divided by its sampled tokens if cost_aware), and put the round on the `round_size` problems with
+    the largest values. There is no power and no uniform floor: exploration comes from the posterior uncertainty.
     """
     needs_scores = True
     uses_score_variances = True
@@ -415,7 +420,7 @@ class ProblemRegressionTeacher:
                  pca_dims=0, prior_weight_std=0.3, weight_drift_std=0.01, problem_std=0.3, self_effect=0.05,
                  self_effect_std=0.05, power=1.0, floor=0.1, warmup_rounds=1, action="select", cost_aware=False,
                  prior_log_length=6.0, length_problem_std=0.3, length_noise_std=0.5, max_completion_tokens=1024,
-                 use_success_model=True, **unused_kwargs):
+                 use_success_model=True, selection="power", round_size=32, **unused_kwargs):
         if unused_kwargs:
             raise TypeError(f"ProblemRegressionTeacher got unknown kwargs: {sorted(unused_kwargs)}")
         features = np.load(os.path.expandvars(features_path))
@@ -460,6 +465,9 @@ class ProblemRegressionTeacher:
         self.observed_problems = 0
         # Cost-aware selection: the regression of the mean log answer length (v, c_i) and the prompt lengths.
         self.uses_lengths = cost_aware
+        assert selection in ("power", "thompson")
+        self.selection = selection
+        self.round_size = round_size
         assert use_success_model or cost_aware, "without the success model the action needs the length model"
         self.use_success_model = use_success_model
         if cost_aware:
@@ -526,6 +534,9 @@ class ProblemRegressionTeacher:
         if getattr(self, "action", "select") == "allocate" or self.round <= self.warmup_rounds or self.observed_problems == 0:
             self.last_action = np.full(N, 1.0 / N)
             return self.last_action
+        if getattr(self, "selection", "power") == "thompson":
+            self.last_action = self._thompson_action()
+            return self.last_action
         mean, variance = self.predict()
         clipped = np.clip(mean, 0, 1)
         learnability = np.clip(clipped * (1 - clipped) - variance, 0, None) + 1e-6               # (N,) E[p (1 - p)]
@@ -537,6 +548,27 @@ class ProblemRegressionTeacher:
         probs = learnability ** self.power
         probs = (1 - self.floor) * probs / probs.sum() + self.floor / N
         self.last_action = probs
+        return probs
+
+    def _sample_regression(self, weight_mean, weight_covariance, offset_mean, offset_variance):
+        """One posterior sample of x_i^T w + b_i for every problem, shape (N,)."""
+        eigenvalues, eigenvectors = np.linalg.eigh(weight_covariance)
+        weights = weight_mean + eigenvectors @ (np.sqrt(np.clip(eigenvalues, 0, None)) * self.random_generator.standard_normal(len(weight_mean)))
+        offsets = offset_mean + np.sqrt(offset_variance) * self.random_generator.standard_normal(len(offset_mean))
+        return self.features @ weights + offsets
+
+    def _thompson_action(self):
+        """Uniform over the round_size problems with the largest sampled learnability (per sampled token)."""
+        success = np.clip(self._sample_regression(self.weight_mean, self.weight_covariance, self.problem_mean,
+                                                  self.problem_posterior_variance), 0, 1)              # (N,) sampled p_i
+        value = success * (1 - success)                                                              # (N,)
+        if getattr(self, "uses_lengths", False):
+            log_length = self._sample_regression(self.length_weight_mean, self.length_weight_covariance,
+                                                 self.length_problem_mean, self.length_problem_variance)  # (N,)
+            value = value / (self.prompt_tokens + np.minimum(np.exp(log_length), self.max_completion_tokens))
+        chosen = np.argsort(-value)[:self.round_size]
+        probs = np.zeros(self.num_tasks)
+        probs[chosen] = 1.0 / self.round_size
         return probs
 
     def allocate(self, problems, total_answers, unit, min_answers, max_answers):
