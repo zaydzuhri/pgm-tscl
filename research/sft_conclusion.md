@@ -92,3 +92,55 @@ or a short training budget. In that case the teacher must measure progress on th
 progress on each bucket's own score is drawn to the corrupted buckets, because their loss keeps falling as the
 model learns the style of solutions. The Kalman teacher models the effect of each bucket on the target levels
 (the transfer matrix) and learns a negative effect for every corrupted bucket.
+
+## Data efficiency: does any teacher get there earlier? (Dec 18)
+
+The 1,000-step runs only have MATH test accuracy at the end, so earlier progress is measured on the validation
+loss of the clean levels (weighted like the MATH test set, every 50 steps, mean over seeds). The table gives the
+steps each method needs to reach the baseline's loss at steps 250 / 500 / 750 / 1000 (linear interpolation;
+"-" means never within 1,000 steps). Late in training the loss falls by about 0.0008 per 100 steps and the seeds
+of one method differ by about 0.001, so differences under about 100 steps are seed noise.
+
+| setting (baseline) | method | steps to reach the baseline's loss at 250 / 500 / 750 / 1000 |
+|---|---|---|
+| MATH (ordinary SFT) | fixed hard levels | 217 / 464 / 758 / - |
+| | hard to easy (1 seed) | 202 / 483 / 682 / 880 |
+| | uniform | 264 / 527 / 818 / - |
+| | Kalman transfer | 302 / 530 / 766 / - |
+| | Kalman, Bayesian TSCL Online | 349 / 574 / 880 / - |
+| | TSCL Online | 416 / 620 / - / - |
+| 1 corrupted bucket (uniform) | ordinary SFT | 444 / 766 / - / - |
+| | Kalman transfer | 274 / 480 / 690 / 764 |
+| | TSCL Online (2 seeds) | 944 / - / - / - |
+| | TSCL target reward (1 seed) | 539 / 566 / 822 / - |
+| 5 corrupted buckets (uniform) | Kalman transfer | 272 / 449 / 595 / 620 |
+| | TSCL Online | 564 / 591 / 711 / 790 |
+| | TSCL target reward | 454 / 485 / 560 / 612 |
+
+- Clean MATH: no teacher is ahead of ordinary SFT at any point. TSCL Online is behind all the way (it spends the
+  first part of training on level 1). Hard to easy is about 60 steps ahead at the end, from 1 seed, within noise.
+- With corrupted buckets the Kalman transfer teacher reaches uniform sampling's final loss in 764 steps (1
+  corrupted bucket) and 620 steps (5 corrupted buckets), so 24% and 38% fewer steps. It reaches ordinary SFT's
+  final loss (1 corrupted bucket) at step 550. TSCL with a target reward catches up with it after about 600
+  steps in the 5-bucket case.
+
+The 3,000-step TSCL Online runs (Boltzmann, accuracy score, every 10 / 50 / 100 / 200 steps) and ordinary SFT
+have accuracy on 500 MATH test problems every 200 steps (1 seed each; one point has a standard error of about
+2.2 points):
+
+| run | mean accuracy, steps 200-2000 | mean accuracy, steps 2200-3000 | evaluations above ordinary SFT at the same step |
+|---|---|---|---|
+| ordinary SFT | 39.9 | 42.4 | |
+| TSCL every 10 steps | 38.4 | (running) | 3 of 10 |
+| TSCL every 50 steps | 38.0 | 40.2 | 2 of 15 |
+| TSCL every 100 steps | 38.2 | 39.4 | 2 of 15 |
+| TSCL every 200 steps | 38.7 | 40.4 | 1 of 15 |
+
+TSCL is 1 to 2 points below ordinary SFT for the whole run, whatever the update frequency. Every run, ordinary
+SFT included, is near its early best at step 200, drops by 3 to 5 points while the learning rate warms up to its
+peak (step 600), and recovers after.
+
+On addition and multiplication (1 seed each, accuracy every 100 or 200 steps), the methods differ only at the
+first evaluation: on addition the Kalman transfer teacher is at 78.8% at step 100 (uniform 72.2%, TSCL Online
+73.2%), on multiplication the Kalman learnability teacher is at 23.3% at step 200 (uniform 21.6%). From the
+third evaluation on, all are within about 1 point, except short-to-long, which is behind on addition until step 600.
