@@ -357,7 +357,35 @@ class ShortProblemsTeacher(Teacher):
         return self.probs
 
 
+class ShortToLongTeacher(Teacher):
+    """Fixed length curriculum without a model: the problems are sorted by prompt + reference solution tokens, and
+    round t trains the next `round_size` problems in that order, from the shortest to the longest, then again from
+    the shortest. With teacher_every = 1 and round_size = problems per step, every step trains exactly the next
+    problems in the order, and every problem is trained once per pass."""
+    needs_scores = False
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, features_path="", round_size=32, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        features = np.load(os.path.expandvars(features_path))
+        assert len(features["prompt_tokens"]) == num_tasks, "the features must be for the same problems, in the same order"
+        tokens = features["prompt_tokens"] + features["solution_tokens"]                     # (N,)
+        self.order = np.argsort(tokens, kind="stable")                                       # (N,) shortest first
+        self.round_size = round_size
+        self.position = 0
+
+    def distribution(self):
+        window = self.order[np.arange(self.position, self.position + self.round_size) % self.num_tasks]
+        self.position = (self.position + self.round_size) % self.num_tasks
+        probs = np.zeros(self.num_tasks)
+        probs[window] = 1.0 / self.round_size
+        return probs
+
+    def state(self):
+        return {"position": int(self.position)}
+
+
 TEACHERS = {
+    "short_to_long": ShortToLongTeacher,
     "short_problems": ShortProblemsTeacher,
     "proportional": ProportionalTeacher,
     "sec": SelfEvolvingCurriculumTeacher,
