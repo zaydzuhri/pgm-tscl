@@ -204,15 +204,16 @@ Over 200 steps a fixed preference for short problems is as efficient as the lear
 Thompson selection trains on shorter problems than the power rule (median reference solution 82 tokens vs 103)
 and has more no-gradient problems (35% vs 23%). With 3 seeds it is no better than the power rule (the first seed
 was lucky), so it is dropped; its 600-step run finishes as a data point.
-Qwen3-1.7B-Base (200 steps, 1 seed each, same teacher settings and problem features as for 0.6B):
+Qwen3-1.7B-Base (200 steps, 3 seeds each, same teacher settings and problem features as for 0.6B):
 
-| config | step 50 | 100 | 150 | 200 | tokens per step | no-gradient | truncated | r |
+| config | step 50 | 100 | 150 | 200 (seeds) | tokens per step | no-gradient | truncated | r |
 |---|---|---|---|---|---|---|---|---|
-| random problems | 60.7 | 62.0 | 63.2 | 64.5 | 171k | 0.47 | 0.122 | 1 |
-| cost-aware teacher | 61.2 | 62.1 | 63.2 | 64.1 | 152k | 0.28 | 0.075 | 0.91 |
+| random problems | 60.7 | 62.5 | 63.2 | 64.0 (64.5, 64.3, 63.3) | 171k | 0.47 | 0.123 | 1 |
+| cost-aware teacher | 61.1 | 61.6 | 62.6 | 63.8 (64.1, 63.3, 64.1) | 151k | 0.28 | 0.076 | 0.96 [0.80, 1.20] |
 
-The teacher removes the same share of no-gradient problems, but the saving in tokens is smaller than for 0.6B
-(0.63): fewer of the larger model's answers are truncated, so long hopeless answers cost less.
+No gain at 1.7B: the teacher removes the same share of no-gradient problems and uses 12% fewer tokens per step,
+but gains slightly less accuracy per step (seed 0 alone gave r = 0.91). The teacher's settings (prior on the
+success rates, power 4, features from the 0.6B SFT model) were chosen for 0.6B and not changed.
 
 ### 600-step comparison (Dec 18, 03:50; short problems seeds 1-2, short-to-long and Thompson still running)
 | step | 200 | 300 | 400 | 500 | 600 | tokens at 600 | r (600 steps) |

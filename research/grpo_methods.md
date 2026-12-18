@@ -225,10 +225,11 @@ Mean test accuracy (%) over seeds, and the token ratio $r$ of section 7 (95% int
   As the Student improves, the short problems become always solved, and the fixed rule keeps choosing them. The
   teachers follow the Student's success rates, so they move on to problems that are still informative.
 
-### Qwen3-1.7B-Base (200 steps, 1 seed each; 2 more seeds running)
-Same teacher settings and problem features as for 0.6B. Random problems 64.5, cost-aware teacher 64.1 at step
-200; 171k vs 152k tokens per step, 47% vs 28% no-gradient problems, token ratio 0.91. The teacher removes the same
-share of no-gradient problems, but fewer of the larger model's answers are truncated (12% vs 15%), so the saving
-in tokens is smaller.
+### Qwen3-1.7B-Base (200 steps, 3 seeds each)
+Same teacher settings and problem features as for 0.6B. Random problems 64.0 (64.5, 64.3, 63.3), cost-aware
+teacher 63.8 (64.1, 63.3, 64.1) at step 200; 171k vs 151k tokens per step, 47% vs 28% no-gradient problems;
+token ratio 0.96 [0.80, 1.20]. The teacher removes the same share of no-gradient problems, but the larger model's
+answers are truncated less often (12% vs 15%), so there is less to save, and its accuracy per step is slightly
+lower. So the gain does not carry over to 1.7B without changes; we did not tune the teacher for this model.
 
 Figures: `research/figures/grpo_tokens_200.png`, `research/figures/grpo_tokens_600.png` (`research/plots.py`).
