@@ -147,7 +147,16 @@ $$C_i = |x_i| + \min\!\big(e^{\mu^\ell_i + (\sigma^\ell_i)^2 / 2},\ 1024\big).$$
 
 $$a_{t,i} \propto \left(\frac{\mathbb{E}[p_i(1 - p_i)]}{C_i}\right)^{\kappa}, \qquad \kappa = 4,\ \ \varphi = 0.05.$$
 
-## 6. Evaluation of efficiency (`research/efficiency.py`)
+## 6. Cost of the teacher
+| part | cost |
+|---|---|
+| Problem embeddings, once before training | one forward pass of a 0.6B model over the 7,496 prompts: under 2 minutes on one GPU, including model loading (a 200-step GRPO run takes about an hour) |
+| Teacher setup | about 5 s of CPU (load the features, PCA of the 7,496 x 1,024 embeddings) |
+| Observations | none extra: the correctness and token counts of the answers GRPO already samples and grades, about 64 problems x 8 answers per round |
+| Per round (every 2 GRPO steps, about 40 s) | about 50 ms on one CPU thread for both Kalman updates, the predictions for all 7,496 problems, and logging: about 0.1% of training time |
+| Memory | 6.6 MB, mostly the 7,496 x 102 feature matrix; each regression keeps a 102 x 102 covariance and one mean and variance per problem |
+
+## 7. Evaluation of efficiency (`research/efficiency.py`)
 Each snapshot gives a point (cumulative tokens $T$, test accuracy $A$). Seed-to-seed noise is about 0.5 points per
 snapshot, as large as the differences between teachers, so tokens to reach a threshold read off the mean curve
 move a lot with noise. We use a curve-shift fit instead. Fit the random-problems baseline with a quadratic $g$ in
@@ -161,8 +170,8 @@ reach any accuracy ($r < 1$: more efficient). The 95% interval comes from resamp
 within the baseline) 1,000 times. Step 0 to 50 is left out because that is fast format learning, where every
 config looks the same.
 
-## 7. Results so far (Dec 17, 2026, evening)
-Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of section 6 (95% interval).
+## 8. Results so far (Dec 17, 2026, evening)
+Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of section 7 (95% interval).
 
 | method | seeds | step 50 | step 100 | step 150 | step 200 | tokens per step | answers truncated | $r$ |
 |---|---|---|---|---|---|---|---|---|
