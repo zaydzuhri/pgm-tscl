@@ -63,7 +63,26 @@ ordinary SFT. The Kalman teacher with a transfer matrix recovers the correct str
 easy ones, not the reverse), and TSCL's learning-progress signal is drawn toward the easy level. We present this as
 a measured negative result, together with the headroom analysis, and focus the remaining work on GRPO.
 
-## What could still change this (not planned)
-- Selecting individual examples instead of levels. The literature reports small effects for math SFT.
-- Buckets that differ more than difficulty levels do, for example mixing math with code, or a source of data that
-  actively hurts the model.
+## Other SFT settings (Dec 17-18)
+We checked whether the conclusion is specific to level mixtures on MATH. Details and per-run numbers are in
+notes.md ("SFT experiments, night of Dec 17-18").
+
+| setting | what was compared | result |
+|---|---|---|
+| MATH, easy-to-hard curricula (1 seed each) | a window over levels moving from level 1 to level 5, and the reverse | 41.8 and 41.6, the same as proportional (41.5) |
+| Long addition, 4 to 32 digits (the TSCL paper's task; 1 seed each) | uniform, TSCL Online, TSCL Sampling, two Kalman teachers, short-to-long | all 94-95% at step 1000; every length is learned together |
+| Multiplication, 1 x 1 to 8 x 8 digits (1 seed each) | same teachers | all 26-27%; 3 x 3 digits and more are not learned in the budget |
+| MATH plus corrupted examples (problems paired with another problem's solution) | see below | the Kalman transfer teacher is the best method |
+
+With one corrupted bucket as large as all clean data (MATH test accuracy, 3 seeds unless noted):
+ordinary SFT on all data 36.9; uniform over the 6 buckets 40.8; TSCL Online 26.5 and 39.4 (2 seeds);
+TSCL Online with a target reward 40.0 (1 seed); Kalman transfer teacher 41.0; clean data only 41.5.
+With the corrupted examples split into 5 buckets (so uniform sampling also trains 50% on them; 1 seed so far):
+uniform 36.3; TSCL Online 38.6; TSCL Online with a target reward 40.1; Kalman transfer teacher 40.4.
+
+So, in SFT, a teacher choosing among buckets helps only when some buckets hurt the model. This matches Wu, Dyer
+and Neyshabur (ICLR 2021), who find that curricula give marginal gains on clean data and help with noisy labels
+or a short training budget. In that case the teacher must measure progress on the target: TSCL's learning
+progress on each bucket's own score is drawn to the corrupted buckets, because their loss keeps falling as the
+model learns the style of solutions. The Kalman teacher models the effect of each bucket on the target levels
+(the transfer matrix) and learns a negative effect for every corrupted bucket.
