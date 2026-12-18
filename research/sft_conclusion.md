@@ -2,7 +2,10 @@
 
 Short version: in SFT, no teacher beats ordinary SFT, and the experiments show why. Across all reasonable level
 mixtures, the best one is only 0.4 points above uniform sampling, which is inside seed noise. So even a perfect
-teacher that chooses level mixtures has almost nothing to gain. We stopped running SFT experiments.
+teacher that chooses level mixtures has almost nothing to gain. The same holds for easy-to-hard curricula and
+for long addition (the TSCL paper's task). A teacher does help when part of the data is corrupted: there the
+Kalman transfer teacher beats ordinary SFT by 4 points, and TSCL's own teachers fail (section "Other SFT
+settings").
 
 ## Setup
 - Student: Qwen3-0.6B-Base, which scores 26.2 on the full MATH test (5,000 problems, greedy decoding).
