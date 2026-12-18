@@ -214,7 +214,8 @@ Before training (no few-shot examples): 4 digits 28%, 8 digits 64%, 12 digits 42
 Every length is learned within 100-300 steps, and all lengths improve together, so uniform sampling is as good as
 any teacher (test accuracy at steps 100 / 200 / 300):
 uniform 72 / 85 / 90; TSCL Online 73 / 86 / 90; TSCL Sampling 68 / 82 / 87; Kalman transfer teacher 79 / 84 / 90;
-Kalman learnability 60 / 84 / 88; fixed short-to-long schedule 49 / 63 / 69.
+Kalman learnability 60 / 84 / 88; fixed short-to-long schedule 49 / 63 / 69. At step 1000 all are at 94-95%
+(uniform 94.7, Kalman transfer 95.0, Kalman learnability 94.7, TSCL Online 94.7, short-to-long 93.9).
 So even in the TSCL paper's own task, a pretrained LLM transfers between lengths so strongly that there is
 nothing for a curriculum to do.
 
@@ -224,10 +225,29 @@ large as all clean buckets together: ordinary SFT trains 50% on corrupted exampl
 The Kalman transfer teacher's objective is the clean levels' validation loss (weight 0 on the corrupted bucket).
 At step 500, TSCL Online puts 92% of the batch on the corrupted bucket: its validation loss keeps falling (the
 model learns the style of solutions), which TSCL reads as learning progress. The Kalman teacher puts almost
-nothing there. Final accuracies pending.
+nothing there.
+
+| run (seed 0) | corrupted share of training | clean val loss | MATH test |
+|---|---|---|---|
+| ordinary SFT on all data (proportional) | 0.50 | 0.4044 | 36.4 |
+| uniform over the 6 buckets | 0.17 | 0.3977 | 40.7 |
+| TSCL Online (greedy, absolute learning progress of val loss) | 0.50 | 0.4194 | 26.5 |
+| Kalman transfer teacher | 0.05 | 0.3957 | 41.4 |
+| clean data only (`sft_proportional`, seeds 0 and 1) | 0 | 0.3947, 0.3956 | 41.9, 41.1 |
+
+TSCL Online also puts 85% of its clean examples on level 1. The Kalman teacher recovers the clean-data result.
+Running: seeds 1-2 (proportional, uniform, Kalman), seed 1 of TSCL Online, and a harder version with the corrupted
+examples split into 5 buckets (`mismatched_buckets: 5`, so uniform over the 10 buckets also trains 50% on
+corrupted data).
 
 ### Easy-to-hard curricula on MATH (configs/curriculum/)
-A window over levels moving from level 1 to level 5 during training, and the reverse. Pending.
+A window over levels moving from level 1 to level 5 during training (`moving_window`, width 1 level), and the
+reverse. Easy to hard 41.8, hard to easy 41.6; proportional is 41.5 +- 0.4 (2 seeds), uniform 41.2. The order of
+levels doesn't matter either, so the "no headroom" conclusion covers curricula as well as fixed mixtures.
+
+### Multiplication (configs/multiplication/, n x n digits, n = 1..8, 2,000 steps)
+Answering directly, the model doesn't learn 3 x 3 digits or more in this budget (3 x 3 stays at 7-9%, 4 x 4 and
+more at 0-1%), so only 1 x 1 and 2 x 2 change and no teacher can matter. Results pending.
 
 ### SFT: how often the teacher acts (running)
 TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
