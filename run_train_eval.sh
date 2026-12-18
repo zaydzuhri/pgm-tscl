@@ -35,6 +35,8 @@ for attempt in 1 2 3 4 5; do
     [ -f "runs/pgm/$name/finished" ] || { echo "training attempt $attempt failed"; sleep 30; }
 done
 [ -f "runs/pgm/$name/finished" ] || exit 1
+# Runs on other datasets (e.g. addition) are evaluated inside train.py, not on MATH.
+[ "${SKIP_MATH_EVAL:-0}" = 1 ] && exit 0
 for attempt in 1 2 3 4 5; do
     $SCRATCH/venvs/vllm_trl/bin/python eval_vllm.py --models "$SCRATCH/pgm-tscl/models/$name" --out results/pgm_eval.jsonl && break
     echo "evaluation attempt $attempt failed"; sleep 30

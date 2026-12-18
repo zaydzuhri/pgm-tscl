@@ -1,0 +1,42 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "dataset": "addition",
+  "dataset_kwargs": {
+    "digits": [
+      4,
+      8,
+      12,
+      16,
+      20,
+      24,
+      28,
+      32
+    ],
+    "train_per_bucket": 40000,
+    "test_per_bucket": 250
+  },
+  "n_val_per_bucket": 32,
+  "max_len": 256,
+  "grad_ckpt": false,
+  "total_train_steps": 1000,
+  "batch_size": 32,
+  "lr": 1e-05,
+  "warmup_ratio": 0.05,
+  "weight_decay": 0.001,
+  "eval_every": 100,
+  "eval_at_start": true,
+  "val_loss_every": 50,
+  "test_size": 0,
+  "max_new_tokens": 64,
+  "gen_batch_size": 256,
+  "n_train_acc_per_bucket": 32,
+  "save_model": false,
+  "teacher_every": 10,
+  "seed": 0,
+  "teacher_score": "accuracy",
+  "teacher": "sampling",
+  "teacher_kwargs": {
+    "K": 10,
+    "epsilon": 0.1
+  }
+}

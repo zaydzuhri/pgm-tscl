@@ -225,6 +225,27 @@ class FixedTeacher(Teacher):
         return self.probs
 
 
+class MovingWindowTeacher(Teacher):
+    """Fixed curriculum over ordered buckets (e.g. levels 1 to 5): at training progress f in [0, 1] (round t of
+    total_rounds), bucket k is sampled with probability proportional to exp(-(k - f (N - 1))^2 / (2 width^2)), so
+    the window moves from the first bucket to the last. reverse=True moves it from the last to the first."""
+    needs_scores = False
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, total_rounds=100, width=1.0, reverse=False, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        self.total_rounds = total_rounds
+        self.width = width
+        self.reverse = reverse
+        self.round = 0
+
+    def distribution(self):
+        progress = min(self.round / max(self.total_rounds - 1, 1), 1.0)
+        self.round += 1
+        center = (1 - progress if self.reverse else progress) * (self.num_tasks - 1)
+        probs = np.exp(-(np.arange(self.num_tasks) - center) ** 2 / (2 * self.width ** 2))   # (N,)
+        return probs / probs.sum()
+
+
 class LearnabilityTeacher(Teacher):
     """Non-Bayesian learnability teacher (the ablation of the Kalman teacher with objective="learnability"):
     track each task's success rate p with an exponentially weighted moving average,
@@ -385,6 +406,7 @@ class ShortToLongTeacher(Teacher):
 
 
 TEACHERS = {
+    "moving_window": MovingWindowTeacher,
     "short_to_long": ShortToLongTeacher,
     "short_problems": ShortProblemsTeacher,
     "proportional": ProportionalTeacher,

@@ -189,6 +189,46 @@ sampling by (1 / reference tokens)^4, no model).
 Submitted at 23:55: short-to-long ordering (200 steps), short problems seeds 1-2, and 600-step runs of the
 cost-aware teacher (3 seeds), short problems (1) and short-to-long (1).
 
+### Night of Dec 17-18: controls, Thompson sampling, Qwen3-1.7B (GRPO)
+200 steps, token ratio r against random problems:
+
+| config | seeds | step 200 (seeds) | r |
+|---|---|---|---|
+| cost-aware teacher | 3 | 50.9 | 0.63 [0.55, 0.76] |
+| cost-aware teacher, Thompson sampling selection | 1 | 51.0 | 0.52 |
+| fixed short problems, no model ((1 / reference tokens)^4) | 3 | 50.4 (50.5, 50.3, 50.5) | 0.58 [0.52, 0.70] |
+| short-to-long ordering of all problems | 1 | 50.1 | 0.89 |
+
+Over 200 steps a fixed preference for short problems is as efficient as the learned teacher. The 600-step runs
+(cost-aware x3, fixed short problems, short-to-long, Thompson) test whether the learned teacher keeps improving.
+Thompson selection trains on shorter problems than the power rule (median reference solution 82 tokens vs 103)
+and has more no-gradient problems (35% vs 23%). Seeds 1-2 and a 600-step run of it are running.
+Qwen3-1.7B-Base: random problems and the cost-aware teacher, 200 steps, 1 seed each (running, 80GB A100s).
+
+## SFT experiments, night of Dec 17-18 (all 1 seed, 1,000 steps)
+Question: was "no headroom for a teacher in SFT" specific to level mixtures on MATH?
+
+### Long addition (the TSCL paper's task, for the LLM; `dataset: addition`, configs/addition/)
+"What is a + b?" with both numbers n digits long, answered directly; 8 buckets n = 4, 8, ..., 32; test 250 per n.
+Before training (no few-shot examples): 4 digits 28%, 8 digits 64%, 12 digits 42%, 16 or more 0%.
+Every length is learned within 100-300 steps, and all lengths improve together, so uniform sampling is as good as
+any teacher (test accuracy at steps 100 / 200 / 300):
+uniform 72 / 85 / 90; TSCL Online 73 / 86 / 90; TSCL Sampling 68 / 82 / 87; Kalman transfer teacher 79 / 84 / 90;
+Kalman learnability 60 / 84 / 88; fixed short-to-long schedule 49 / 63 / 69.
+So even in the TSCL paper's own task, a pretrained LLM transfers between lengths so strongly that there is
+nothing for a curriculum to do.
+
+### Noisy data (configs/noisy/, `mismatched_ratio: 1.0`)
+MATH levels plus a sixth bucket of corrupted examples (each problem paired with another problem's solution), as
+large as all clean buckets together: ordinary SFT trains 50% on corrupted examples, uniform over buckets 17%.
+The Kalman transfer teacher's objective is the clean levels' validation loss (weight 0 on the corrupted bucket).
+At step 500, TSCL Online puts 92% of the batch on the corrupted bucket: its validation loss keeps falling (the
+model learns the style of solutions), which TSCL reads as learning progress. The Kalman teacher puts almost
+nothing there. Final accuracies pending.
+
+### Easy-to-hard curricula on MATH (configs/curriculum/)
+A window over levels moving from level 1 to level 5 during training, and the reverse. Pending.
+
 ### SFT: how often the teacher acts (running)
 TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
 10, 100 and 200 steps (`configs/teacher_every/`); the existing run acting every 50 steps scored 41.9 (SFT 43.0).

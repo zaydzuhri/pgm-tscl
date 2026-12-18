@@ -59,6 +59,9 @@ class Config:
     dataset: str = "math"
     bucket_by: str = "level"            # how to split data into tasks: level | subject | level_subject | none
     subject: str = ""                   # train and test on one MATH subject only, e.g. "Number Theory" (empty = all subjects)
+    dataset_kwargs: dict = field(default_factory=dict)   # extra arguments of the dataset loader, e.g. {"digits": [4, 8]}
+    mismatched_ratio: float = 0.0       # add a bucket of corrupted examples (problem paired with another problem's
+                                        # solution), this many per clean training example (0 = none)
     n_val_per_bucket: int = 32          # held-out examples per task; their accuracy is what the Teacher observes
     max_len: int = 2048
     # --- Teacher ---
@@ -338,7 +341,9 @@ def main():
 
     # --- Tasks: training data split into N buckets, plus a val set per bucket and a test set ---
     task_data = data.load_task_data(config.dataset, bucket_by=config.bucket_by,
-                                    n_val=config.n_val_per_bucket, data_seed=config.data_seed, subject=config.subject or None)
+                                    n_val=config.n_val_per_bucket, data_seed=config.data_seed, subject=config.subject or None,
+                                    **({"mismatched_ratio": config.mismatched_ratio} if config.mismatched_ratio else {}),
+                                    **config.dataset_kwargs)
     num_tasks = len(task_data.names)
 
     def encode_buckets(buckets):

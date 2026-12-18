@@ -79,7 +79,7 @@ def boxed_solution(response):
     return response if last_boxed(response) is not None else None
 
 
-def load_math(bucket_by="level", n_val=32, data_seed=0, subject=None):
+def load_math(bucket_by="level", n_val=32, data_seed=0, subject=None, mismatched_ratio=0.0):
     """MATH problems bucketed by level and/or subject; MATH-500 as test set.
 
     Training solutions come from the DART-Math pool (hkust-nlp/dart-math-pool-math): ~1.6M correct solutions
@@ -88,7 +88,12 @@ def load_math(bucket_by="level", n_val=32, data_seed=0, subject=None):
     solutions as the target for the validation loss.
 
     subject: if given (a MATH-500 subject name, e.g. "Number Theory"), keep only that subject's problems, for
-    training, val and test alike."""
+    training, val and test alike.
+
+    mismatched_ratio: if > 0, add one more bucket, "mismatched", of corrupted examples (label noise): training
+    problems paired with the solution of a random other training problem, mismatched_ratio examples per clean
+    training example (1.0 = as many as all clean buckets together). Its val examples are val problems paired with
+    another val problem's solution."""
     pool = load_dataset("hkust-nlp/dart-math-pool-math", split="train")
     columns = {name: pool[name] for name in ("query_id", "query", "resp", "gt_ans", "query_metadata", "domain")}
     solutions_by_problem, problem_rows = {}, {}
@@ -114,10 +119,40 @@ def load_math(bucket_by="level", n_val=32, data_seed=0, subject=None):
     for task_id, bucket in enumerate(task_data.train):
         task_data.train[task_id] = [row for problem in bucket for row in solutions_by_problem[problem["query_id"]]]
         random_generator.shuffle(task_data.train[task_id])
+    if mismatched_ratio > 0:
+        clean_rows = [row for bucket in task_data.train for row in bucket]
+        size = int(round(mismatched_ratio * len(clean_rows)))
+        problems = [clean_rows[random_generator.randrange(len(clean_rows))] for _ in range(size)]
+        solutions = [clean_rows[random_generator.randrange(len(clean_rows))] for _ in range(size)]
+        task_data.names.append("mismatched")
+        task_data.train.append([dict(problem, solution=solution["solution"], answer=solution["answer"])
+                                for problem, solution in zip(problems, solutions)])
+        val_rows = [row for bucket in task_data.val for row in bucket]
+        random_generator.shuffle(val_rows)
+        val_rows = val_rows[:n_val]
+        task_data.val.append([dict(row, solution=val_rows[(k + 1) % len(val_rows)]["solution"],
+                                   answer=val_rows[(k + 1) % len(val_rows)]["answer"]) for k, row in enumerate(val_rows)])
     return task_data
 
 
-DATASETS = {"math": load_math}
+def load_addition(bucket_by="level", n_val=32, data_seed=0, subject=None, digits=(4, 8, 12, 16, 20, 24, 28, 32),
+                  train_per_bucket=40000, test_per_bucket=250):
+    """Long addition, the task of the TSCL paper, for an LLM: "What is a + b?" with a and b both n digits long,
+    answered directly ($\\boxed{a + b}$, no reasoning). One bucket per n in `digits` (its "level" is n). The test
+    set has test_per_bucket problems per n. Random n-digit pairs repeat with negligible probability for n >= 4."""
+    random_generator = random.Random(data_seed)
+    def example(n):
+        a, b = (random_generator.randint(10 ** (n - 1), 10 ** n - 1) for _ in range(2))
+        return dict(problem=f"What is {a} + {b}?", solution=f"$\\boxed{{{a + b}}}$", answer=str(a + b), level=n, subject="Addition")
+    names = [f"L{n}" for n in digits]
+    train = [[example(n) for _ in range(train_per_bucket)] for n in digits]
+    val = [[example(n) for _ in range(n_val)] for n in digits]
+    test = [example(n) for n in digits for _ in range(test_per_bucket)]
+    random_generator.shuffle(test)
+    return TaskData(names, train, val, test)
+
+
+DATASETS = {"math": load_math, "addition": load_addition}
 
 
 def load_task_data(name, **kwargs) -> TaskData:
