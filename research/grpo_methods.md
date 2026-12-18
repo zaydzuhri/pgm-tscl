@@ -2,8 +2,10 @@
 
 This document describes the GRPO part of the project as of Dec 17, 2026: the training setup, how GRPO works and
 why that makes the choice of training problems matter, how Teacher-Student Curriculum Learning (TSCL) maps onto
-it, and every teacher we tried, with its model and update equations. Results are summarized in the last section;
-the full log is `research/notes.md`, related work is in `research/literature_review.md`, and the SFT part is in
+it, and the two teachers that improve on random problems, with their models and update equations. Other teachers
+we tried (TSCL Online, a Kalman teacher over levels, a per-problem Beta teacher, SEC, Knapsack allocation of
+answers, a gradient-transfer teacher, hint tasks) did not improve on random problems; they are logged in
+`research/notes.md`. Related work is in `research/literature_review.md`, and the SFT part is in
 `research/sft_conclusion.md`.
 
 ## 1. Setting
@@ -11,7 +13,7 @@ the full log is `research/notes.md`, related work is in `research/literature_rev
 | | |
 |---|---|
 | Student | Qwen3-0.6B-Base (base model, plain-text prompt, no chat template) |
-| Training problems | the 7,496 MATH train problems that have a `\boxed{}` answer and a level (levels 1 to 5: 564, 1,348, 1,590, 1,690, 2,304 problems) |
+| Training problems | the 7,496 MATH train problems that have a `\boxed{}` answer and a level |
 | Prompt | `Problem: {problem}\nPlease reason step by step, and put your final answer within \boxed{}.\nSolution: ` |
 | Reward | 1 if the last `\boxed{}` of the answer matches the reference answer (exact match after normalization, else a symbolic check with `math_verify`), else 0 |
 | Test set | the 5,000 MATH test problems, greedy decoding, at most 1,024 new tokens. The base model scores 26.2% |
@@ -44,8 +46,8 @@ $$\nabla_\theta \mathcal{L} = -\frac{1}{\sum_{i,g} |y_{i,g}|} \sum_{i \in \mathc
 probabilities.)
 
 ### 2.2 Which problems give a gradient
-Let $p_i$ be the probability that the Student answers problem $i$ correctly (its success rate). Three facts drive
-everything that follows.
+Let $p_i$ be the probability that the Student answers problem $i$ correctly (its success rate). Three facts motivate
+the teachers.
 
 1. **A problem whose answers are all right or all wrong gives no gradient.** Then $r_{i,g} = \bar{r}_i$ for all $g$,
    so $\hat{A}_{i,g} = 0$. The probability that problem $i$ gives a nonzero gradient is
@@ -60,76 +62,43 @@ everything that follows.
    $\sum_{i \in \mathcal{B}} G\,(|x_i| + \overline{|y_i|})$ tokens, and answers to problems the Student cannot solve are
    long: 16% of the base model's answers to random train problems hit the 1,024-token limit.
 
-So a teacher that can predict $p_i$ can fill the batch with problems that give a gradient (higher learnability) and
-avoid paying for long answers to hopeless problems. Whether this changes test accuracy per step, or only the
-compute needed to reach it, is the empirical question.
+So a teacher that can predict $p_i$ can fill the batch with problems that give a gradient (higher learnability), and
+a teacher that can also predict answer lengths can avoid paying for long answers. Whether this changes test
+accuracy per step, or only the compute needed to reach it, is the empirical question.
 
 ## 3. TSCL for GRPO
 
 TSCL (Matiisen et al. 2017, arXiv 1707.00183) poses curriculum learning as a POMDP whose hidden state is the
-Student. We use its batch formulation:
+Student. We use its batch formulation, with every train problem as its own task:
 
-- **Tasks.** Either buckets of problems (the 5 MATH levels; $N = 5$), or the problems themselves
-  ($N = 7{,}496$, "per-problem" teachers).
-- **Round.** One teacher timestep $t$ is `teacher_every` = 2 GRPO steps (1 for SEC).
-- **Action** $a_t \in \Delta^{N}$: a distribution over tasks. For buckets, each of the $B$ problems of a step draws
-  its bucket from $a_t$ and then the next problem of that bucket (each bucket is a shuffled queue). For problems,
-  the $B$ problems are drawn from $a_t$ without replacement.
-- **Observation** $o_t$: the success rate of each task on the Student's own training answers during the round. It is
-  free (GRPO grades every answer anyway), and a new sample of problems each round, so its noise is binomial and
-  independent between rounds: for a task with $n_t$ answers this round,
-  $\hat{y}_t = (\text{correct answers}) / n_t$ has variance about $R_t = \hat{y}_t(1 - \hat{y}_t)/n_t$ (with
-  $\hat{y}_t$ clipped to $[0.05, 0.95]$). Tasks with no problems in the round are unobserved.
-- **Goal.** Higher test accuracy, or the same test accuracy with fewer tokens.
+- **Tasks.** The $N = 7{,}496$ train problems.
+- **Round.** One teacher timestep $t$ is 2 GRPO steps.
+- **Action** $a_t \in \Delta^{N}$: a distribution over problems. The $B$ problems of each step of the round are drawn
+  from $a_t$ without replacement.
+- **Observation** $o_t$: for every problem drawn in the round, the success rate of the Student's own training answers
+  and their lengths. It is free (GRPO grades every answer anyway), and comes from new answers each round, so its
+  noise is independent between rounds. For problem $i$ with $n_{i,t}$ answers, the success rate
+  $\hat{y}_{i,t}$ has binomial variance about $R_{i,t} = \hat{y}_{i,t}(1 - \hat{y}_{i,t})/n_{i,t}$ (with $\hat{y}_{i,t}$ clipped to
+  $[0.05, 0.95]$). Problems not drawn are unobserved.
+- **Goal.** The same test accuracy with fewer tokens (or higher accuracy).
 
-## 4. Methods
+Most problems are seen at most once in 200 steps, so a per-problem teacher must predict problems it has never seen.
+The teachers below do this by sharing statistical strength across problems through problem features.
 
-Configs are in `configs/grpo/`; the base-model runs end in `_base`. Shared notation: task $j$ (bucket or problem),
-round $t$, success rate $p$, learnability $p(1 - p)$, a uniform mixing weight `floor` $\varphi$ added to most actions,
-$a \leftarrow (1 - \varphi)\, a + \varphi / N$.
+The baseline draws the $B$ problems at random (`proportional_base`: each MATH level in proportion to its size, then a
+shuffled queue within the level), which is ordinary shuffled GRPO training.
 
-### 4.1 Baselines (no observation)
-- **Random problems** (`proportional_base`): bucket $j$ gets probability $|j| / \sum_k |k|$, which is ordinary
-  shuffled training on the whole train set. This is the main baseline.
-- **Uniform over levels** (`uniform_base`): $a_j = 1/5$.
+## 4. Per-problem Kalman teacher (`problem_kalman_base`)
 
-### 4.2 TSCL Online (Matiisen et al. 2017, Algorithm 5) over levels (`online_greedy_abs_base`)
-A non-stationary bandit whose reward is the change in score:
-
-$$r_t = o_t - o_{t-1}, \qquad Q \leftarrow \alpha\, r_t + (1 - \alpha)\, Q, \qquad a_t = \varepsilon\text{-greedy on } |Q|,$$
-
-with $\alpha = 0.1$, $\varepsilon = 0.1$ ($1 - \varepsilon$ of the batch on $\arg\max_j |Q_j|$). Unobserved levels
-keep their previous score.
-
-### 4.3 Kalman learnability teacher over levels (`kalman_learnability_base`)
-A linear-Gaussian state-space model (a Gaussian dynamic Bayesian network) of each level's success rate, filtered
-exactly with a Kalman filter (`pgm_teachers.LinearGaussianTeacher`, `dynamics="trend"`):
-
-$$s_{t+1} = s_t + m_t + w_t,\quad w_t \sim \mathcal{N}(0, q_s I); \qquad m_{t+1} = m_t + u_t; \qquad o_t = s_t + e_t,\quad e_t \sim \mathcal{N}(0, \mathrm{diag}(R_t)).$$
-
-- $s_t \in \mathbb{R}^5$: the true success rate of each level; $m_t$: its trend (TSCL's learning progress, the slope
-  of each learning curve, filtered instead of fitted on a window).
-- The trend's uncertainty grows by component discounting (West & Harrison 1997): its predicted covariance is
-  divided by $\delta = 0.9$ each round, which forgets old evidence at a fixed rate.
-- Prior: $s_0$ centered on the first observation; $m_0 \sim \mathcal{N}(0, 0.02^2 I)$; $q_s = 0.01^2$.
-- **Action (Thompson sampling)**: draw one sample of the predicted next success rates
-  $\tilde{p} \sim \mathcal{N}(s_t + m_t, \cdot)$ from the posterior (clipped to $[0, 1]$), and put the round on
-  $\arg\max_j \tilde{p}_j(1 - \tilde{p}_j)$, with $\varphi = 0.02$.
-
-This is the closest of our methods to the original TSCL: tasks are levels, the observation is a noisy score, and
-the posterior replaces TSCL's bandit heuristics.
-
-### 4.4 Per-problem Kalman teacher (`problem_kalman_base`)
-Each problem is its own task. The teacher predicts every problem's success rate, including problems it has never
-seen, from problem features, with a hierarchical linear-Gaussian model (a Bayesian linear regression whose weights
-drift) (`pgm_teachers.ProblemRegressionTeacher`):
+`pgm_teachers.ProblemRegressionTeacher`. The teacher predicts every problem's success rate from problem features
+with a hierarchical linear-Gaussian model (a Bayesian linear regression whose weights drift):
 
 $$p_{i,t} = x_i^\top w_t + b_i, \qquad w_{t+1} = w_t + \eta_t,\ \ \eta_t \sim \mathcal{N}(0, q^2 I), \qquad b_i \sim \mathcal{N}(0, \tau^2), \qquad \hat{y}_{i,t} = p_{i,t} + e_{i,t},\ \ e_{i,t} \sim \mathcal{N}(0, R_{i,t}).$$
 
 - $x_i \in \mathbb{R}^{d}$, $d = 102$: an intercept, 35 level × subject indicators, the standardized log lengths of the
   prompt and of the reference solution, and 64 principal components of the problem's embedding (the mean of the
   last hidden states over the prompt tokens, from our SFT model; another model's embedding predicts as well, see
-  the notes).
+  `research/notes.md`).
 - $w_t$: the regression weights, shared by all problems, drifting because the Student changes ($q = 0.01$). Prior
   $\mathcal{N}(\mu_0, 0.3^2 I)$ with the intercept at 0.5.
 - $b_i$: problem $i$'s own deviation that its features do not explain ($\tau = 0.19$, kept from the runs that
@@ -137,97 +106,40 @@ $$p_{i,t} = x_i^\top w_t + b_i, \qquad w_{t+1} = w_t + \eta_t,\ \ \eta_t \sim \m
 - Action effect: after a round in which problem $i$ is trained on, $b_i \leftarrow b_i + \delta_i$ with
   $\delta_i \sim \mathcal{N}(0.05, 0.05^2)$ (training on a problem raises its success rate).
 
-**Inference.** For the $m$ problems observed in a round (features $X \in \mathbb{R}^{m \times d}$, observations $\hat{y}$,
-noise $R$, current posteriors $b_i \sim \mathcal{N}(\hat{b}_i, s_i^2)$), one Kalman step for $w$ treats $b_i$'s
-remaining uncertainty as extra observation noise,
+**Inference.** Before each round, $\Sigma_w \leftarrow \Sigma_w + q^2 I$ (the drift). For the $m$ problems observed in a round
+(features $X \in \mathbb{R}^{m \times d}$, observations $\hat{y}$, noise $R$, current posteriors $b_i \sim \mathcal{N}(\hat{b}_i, s_i^2)$),
+one Kalman step for $w$ treats $b_i$'s remaining uncertainty as extra observation noise,
 
 $$S = X \Sigma_w X^\top + \mathrm{diag}(s^2 + R), \qquad K = \Sigma_w X^\top S^{-1}, \qquad \mu_w \leftarrow \mu_w + K(\hat{y} - \hat{b} - X\mu_w), \qquad \Sigma_w \leftarrow \Sigma_w - K X \Sigma_w,$$
 
-then each $b_i$ gets a scalar Kalman step from its residual $\hat{y}_i - x_i^\top \mu_w$ (observation variance
-$x_i^\top \Sigma_w x_i + R_i$). The posterior correlation between $w$ and the $b_i$ is ignored. Before each round,
-$\Sigma_w \leftarrow \Sigma_w + q^2 I$. The same step is used by the length model of 4.10
-(`hierarchical_regression_update`).
+then each $b_i$ gets a scalar Kalman step from its residual $\hat{y}_i - x_i^\top \mu_w$, with observation variance
+$x_i^\top \Sigma_w x_i + R_i$:
 
-**Action.** With predictive mean $\mu_i = x_i^\top \mu_w + \hat{b}_i$ and variance
-$\sigma_i^2 = x_i^\top \Sigma_w x_i + s_i^2$, the posterior expected learnability is
-$\mathbb{E}[p_i(1 - p_i)] = \mu_i(1 - \mu_i) - \sigma_i^2$ (with $\mu_i$ clipped to $[0, 1]$), and
+$$k_i = \frac{s_i^2}{s_i^2 + x_i^\top \Sigma_w x_i + R_i}, \qquad \hat{b}_i \leftarrow \hat{b}_i + k_i\,(\hat{y}_i - x_i^\top \mu_w - \hat{b}_i), \qquad s_i^2 \leftarrow (1 - k_i)\, s_i^2.$$
 
-$$a_{t,i} \propto \big(\mathbb{E}[p_i(1 - p_i)]\big)^{\kappa}, \qquad \kappa = 4,\ \ \varphi = 0.05.$$
+The posterior correlation between $w$ and the $b_i$ is ignored. The same step is used by the length model of
+section 5 (`hierarchical_regression_update`).
 
-The first round is uniform. A variant uses only the intercept and the level × subject indicators
-(`problem_kalman_cells_base`).
+**Action.** With predictive mean $\mu_i = x_i^\top \mu_w + \hat{b}_i$ and variance $\sigma_i^2 = x_i^\top \Sigma_w x_i + s_i^2$, the
+posterior expected learnability is $\mathbb{E}[p_i(1 - p_i)] = \mu_i(1 - \mu_i) - \sigma_i^2$ (with $\mu_i$ clipped to
+$[0, 1]$), and
 
-### 4.5 Per-problem Beta teacher, MoPPS-like (`problem_beta_base`)
-After MoPPS (Qu et al. 2025, arXiv 2507.04632). Each problem has an independent posterior
-$p_i \sim \mathrm{Beta}(\alpha_i, \beta_i)$ starting from $\mathrm{Beta}(1, 1)$. After a round with $k_i$ correct answers out of
-$n_i$, and with discounting toward the prior because the Student changes ($\gamma = 0.98$):
+$$a_{t,i} \propto \big(\mathbb{E}[p_i(1 - p_i)]\big)^{\kappa}, \qquad a_t \leftarrow (1 - \varphi)\, a_t + \varphi / N, \qquad \kappa = 4,\ \ \varphi = 0.05.$$
 
-$$\alpha_i \leftarrow 1 + \gamma(\alpha_i - 1) + k_i, \qquad \beta_i \leftarrow 1 + \gamma(\beta_i - 1) + (n_i - k_i).$$
+The power $\kappa$ concentrates the batch on the most learnable problems, and the uniform mixing weight $\varphi$ keeps
+some exploration. The first round is uniform.
 
-Action (Thompson sampling): draw 256 candidate problems uniformly, draw $\tilde{p}_i$ from each posterior, and put the
-round on the 64 candidates with $\tilde{p}_i$ closest to 0.5 ($\varphi = 0.05$). Unlike 4.4 it shares nothing between
-problems, so a problem it has not seen is a uniform guess; in under one epoch, most problems are unseen.
+## 5. Cost-aware per-problem Kalman teacher (`problem_kalman_cost_base`)
 
-### 4.6 SEC, Self-Evolving Curriculum (`sec_base`)
-Xiaoyin Chen et al. 2025 (arXiv 2505.14970), TSCL's bandit adapted to GRPO. Each level $c$ is an arm with value
-$Q(c)$, $Q_0 = 0$, updated after every GRPO step:
-
-$$r_t(c) = \text{mean } |\hat{A}_{i,g}| \text{ over the answers to this step's problems from level } c, \qquad Q(c) \leftarrow \alpha\, r_t(c) + (1 - \alpha)\, Q(c), \qquad a_t(c) = \frac{\exp(Q(c)/\tau)}{\sum_{c'} \exp(Q(c')/\tau)},$$
-
-with the paper's 3B math settings $\alpha = 0.2$, $\tau = 1.0$. By 2.2, $r_t(c)$ is an estimate of
-$2\sqrt{p(1 - p)(G-1)/G}$ averaged over the level, so SEC also targets learnability, without a model.
-
-### 4.7 Knapsack allocation of answers (`knapsack_allocation_base`)
-After Knapsack RL (arXiv 2509.25849). The 32 problems of a step are drawn at random, and the teacher instead
-chooses how many of the 256 answers each one gets, $n_i \in \{2, 4, \dots, 64\}$ with $\sum_i n_i = 256$, to maximize
-
-$$\sum_i \mathrm{Value}(n_i, p_i), \qquad \mathrm{Value}(n, p) = \big(1 - p^{n} - (1 - p)^{n}\big)\, p(1 - p)^2,$$
-
-the probability of a nonzero gradient times the paper's first-order estimate of how much one update raises $p$.
-$p_i$ is the per-problem Kalman prediction of 4.4 (clipped to $[0.01, 0.99]$). Value is concave in $n$, so giving
-units of 2 answers one at a time to the largest marginal gain is optimal. Advantages are computed over each
-problem's $n_i$ answers.
-
-### 4.8 Gradient-transfer teacher over levels (`gradient_transfer_base`)
-TSCL's reward, the measured change in a level's score, is far too noisy here: a level's success rate moves about
-0.1 points per step, while one measurement has a standard error of several points. Its first-order prediction is
-much less noisy. One gradient step on a problem of level $k$ changes the expected reward of level $j$ by about
-$\eta\, g_j^\top g_k$, where $g_k$ is the expected policy gradient of a level-$k$ problem. So $g_j^\top g_k$ plays the role
-of TSCL's transfer between tasks, and observing gradients makes the POMDP more observable (a low-dimensional
-view of the Student's weights, as suggested by the course instructor).
-
-- **Observation (gradient sketch).** For one layer (the MLP output projection of the last decoder layer), the
-  gradient of answer $y$ is $\Gamma^\top X$ (output gradients $\Gamma$ times layer inputs $X$, over the answer's tokens).
-  We keep the random projection $\tilde{g} = R_\text{out} \Gamma^\top X R_\text{in}^\top \in \mathbb{R}^{32 \times 32}$, computed
-  with hooks during the backward pass, with fixed Gaussian $R$ entries of variance $1/32$, so
-  $\mathbb{E}[\langle \tilde{g}_1, \tilde{g}_2 \rangle] = \langle g_1, g_2 \rangle$. A problem's sketch is the sum over its answers.
-- **Model.** A local level model per level and sketch coordinate:
-  $g_{k,t+1} = g_{k,t} + \eta_t$, $\eta_t \sim \mathcal{N}(0, q^2 I)$; the mean sketch $\bar{g}_{k,t}$ of the round's $n_k$
-  level-$k$ problems is $\sim \mathcal{N}(g_{k,t}, (r^2 / n_k) I)$. $r^2$ is the within-level spread of single-problem
-  sketches (estimated online, smoothed with factor 0.9), $q^2 = 0.001\, r^2$, prior $\mathcal{N}(0, r^2 I)$. Kalman filtering
-  with a scalar gain per level.
-- **Action.** A Thompson sample of all $g_k$ gives the predicted improvement of the whole training distribution from
-  one problem of level $k$, $I_k = g_k^\top \sum_j w_j g_j$ ($w_j$: level $j$'s share of the train set), and
-  $a_k \propto \max(I_k, 0)$, with $\varphi = 0.1$; the first 2 rounds are uniform.
-
-### 4.9 Hint tasks (`hint_random_base`, `hint_kalman_learnability_base`)
-After QuestA (arXiv 2507.13266), which puts part of the reference solution in the prompt so that hard problems
-give a gradient. A task is a level × hint ratio $h \in \{0, 0.25, 0.5\}$ (15 tasks, every problem appears once per
-ratio). The prompt of a task with ratio $h$ ends with the first fraction $h$ of the reference solution, cut at a
-space, after removing the final sentence that states the answer. Test prompts never have hints. Tasks are chosen
-at random (`hint_random_base`, in proportion to their size), or by the Kalman learnability teacher of 4.3 with
-proportional action $a_j \propto \mathbb{E}[p_j(1 - p_j)]$ (`hint_kalman_learnability_base`).
-
-### 4.10 Cost-aware per-problem Kalman teacher (`problem_kalman_cost_base`)
-The per-problem Kalman teacher of 4.4 plus a second hierarchical regression, on the same features, of each
-problem's answer length. The goal is the most learning signal per generated token.
+The teacher of section 4 plus a second hierarchical regression, on the same features, of each problem's answer
+length. The goal is the most learning signal per generated token.
 
 $$\ell_{i,t} = x_i^\top v_t + c_i, \qquad v_{t+1} = v_t + \eta'_t,\ \ \eta'_t \sim \mathcal{N}(0, q^2 I), \qquad c_i \sim \mathcal{N}(0, 0.3^2), \qquad \bar{\ell}_{i,t} \sim \mathcal{N}(\ell_{i,t},\, 0.5^2 / n_{i,t}),$$
 
 where $\bar{\ell}_{i,t}$ is the observed mean log length (in tokens) of problem $i$'s $n_{i,t}$ answers this round. Prior
 $v \sim \mathcal{N}(\nu_0, 0.3^2 I)$ with the intercept at $\log 403 = 6.0$ and intercept variance 1. Inference is the same
-Kalman step as in 4.4. With predictive mean $\mu^\ell_i$ and variance $(\sigma^\ell_i)^2$, the expected tokens of one answer
-are the prompt length plus the log-normal mean, capped at the length limit:
+Kalman step as in section 4. With predictive mean $\mu^\ell_i$ and variance $(\sigma^\ell_i)^2$, the expected tokens of one
+answer are the prompt length plus the log-normal mean, capped at the length limit:
 
 $$C_i = |x_i| + \min\!\big(e^{\mu^\ell_i + (\sigma^\ell_i)^2 / 2},\ 1024\big).$$
 
@@ -235,48 +147,35 @@ $$C_i = |x_i| + \min\!\big(e^{\mu^\ell_i + (\sigma^\ell_i)^2 / 2},\ 1024\big).$$
 
 $$a_{t,i} \propto \left(\frac{\mathbb{E}[p_i(1 - p_i)]}{C_i}\right)^{\kappa}, \qquad \kappa = 4,\ \ \varphi = 0.05.$$
 
-## 5. Evaluation of efficiency (`research/efficiency.py`)
+## 6. Evaluation of efficiency (`research/efficiency.py`)
 Each snapshot gives a point (cumulative tokens $T$, test accuracy $A$). Seed-to-seed noise is about 0.5 points per
-snapshot, which is as large as the differences between configs, so we use two summaries.
+snapshot, as large as the differences between teachers, so tokens to reach a threshold read off the mean curve
+move a lot with noise. We use a curve-shift fit instead. Fit the random-problems baseline with a quadratic $g$ in
+$\log T$ over all its snapshots from step 50 on. Model a teacher's curve as the same curve shifted along the token
+axis,
 
-1. **Threshold crossings.** Mean curve over seeds, linear interpolation, tokens to first reach 47, 48, 49, 50%. Easy
-   to read, but moves a lot with noise.
-2. **Curve-shift fit.** Fit the random-problems baseline with a quadratic $g$ in $\log T$ over all its snapshots from
-   step 50 on. Model every other config as the same curve shifted along the token axis,
-   $$A = g(\log T - \log r) + \text{noise},$$
-   and fit $r$ by least squares over all snapshots of all its seeds. $r$ is the ratio of tokens the config needs to
-   reach any accuracy ($r < 1$: more efficient). The 95% interval comes from resampling seeds (within the config
-   and within the baseline) 1,000 times. Step 0 to 50 is left out because that is fast format learning, where
-   every config looks the same.
+$$A = g(\log T - \log r) + \text{noise},$$
 
-## 6. Results so far (Dec 17, 2026, evening)
-Mean test accuracy (%) at step 200 over seeds, tokens per step, and the token ratio $r$ of 5.2 (95% interval).
-Details and per-step tables are in `research/notes.md`.
+and fit $r$ by least squares over all snapshots of all its seeds. $r$ is the ratio of tokens the teacher needs to
+reach any accuracy ($r < 1$: more efficient). The 95% interval comes from resampling seeds (within the teacher and
+within the baseline) 1,000 times. Step 0 to 50 is left out because that is fast format learning, where every
+config looks the same.
 
-| method | section | seeds | step 200 | tokens per step | $r$ |
-|---|---|---|---|---|---|
-| random problems | 4.1 | 5 | 50.6 | 171k | 1 |
-| uniform over levels | 4.1 | 2 | 50.6 | 159k | 0.95 [0.83, 1.14] |
-| TSCL Online | 4.2 | 2 | 50.1 | 152k | 0.98 [0.77, 1.32] |
-| Kalman learnability over levels | 4.3 | 2 (3rd running) | 50.1 | 158k | 0.89 [0.73, 1.10] |
-| per-problem Kalman | 4.4 | 5 | 50.4 | 155k | 0.87 [0.75, 1.03] |
-| per-problem Kalman, level × subject only | 4.4 | 3 | 50.6 | 153k | 0.95 [0.85, 1.07] |
-| per-problem Beta (MoPPS-like) | 4.5 | 3 | 50.0 | 169k | 1.18 [0.93, 1.59] |
-| SEC | 4.6 | 1 | 50.2 | 154k | 0.83 (1 seed) |
-| Knapsack allocation | 4.7 | 1 | 49.4 | | |
-| gradient-transfer teacher | 4.8 | 1 | 50.1 | 165k | 1.06 (1 seed) |
-| hints, random | 4.9 | 1 | running (47.4 at step 150) | | |
-| hints, Kalman learnability | 4.9 | 1 | 49.1 | | |
-| cost-aware per-problem Kalman | 4.10 | 1 (2 more running) | running (49.5 at step 100) | 117k (first 88 steps) | |
+## 7. Results so far (Dec 17, 2026, evening)
+Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of section 6 (95% interval).
 
-Main findings so far:
-- No teacher changes test accuracy per step beyond seed noise. Even extreme level mixes tie (the Kalman
-  learnability teacher puts 69% of the first quarter on level 1 and 64% of the second half on level 4).
-- The teachers that predict success save tokens by avoiding hopeless problems (shorter answers, fewer truncated),
-  about 10 to 15% for the per-problem Kalman teacher, which is not significant with 5 seeds.
-- Hints do not help a 0.6B base model: with 75% of the reference solution in the prompt its success rate on train
-  problems only rises from 10.5% to 17.0%, and training on hinted prompts lowers test accuracy.
-- The cost-aware teacher cuts tokens per step by a third so far (117k vs 171k) with the same accuracy per step on
-  one seed (47.5 at step 50, 49.5 at step 100); seeds 1 and 2 are running.
-- With 600 steps (2.5 epochs), random problems and the per-problem Kalman teacher both level off at about 51.5 to
-  52 by step 300 to 400.
+| method | seeds | step 50 | step 100 | step 200 | tokens per step | $r$ |
+|---|---|---|---|---|---|---|
+| random problems | 5 | 47.7 | 48.8 | 50.6 | 171k | 1 |
+| per-problem Kalman (section 4) | 5 | 47.8 | 49.0 | 50.4 | 155k | 0.87 [0.75, 1.03] |
+| cost-aware per-problem Kalman (section 5) | 1 (2 more running) | 47.5 | 49.5 | running | 117k (first 88 steps) | |
+
+- Neither teacher changes test accuracy per step beyond seed noise; the gain is in compute.
+- The per-problem Kalman teacher halves the problems that give no gradient (21% vs 45% over the first 88 steps)
+  and uses 10% fewer tokens per step, mostly by avoiding hopeless problems with long answers. Its token ratio of
+  0.87 is not significant with 5 seeds.
+- The cost-aware teacher cuts tokens per step by a third so far (117k vs 171k): its answers average 401 tokens
+  (579 for random problems) and 6% are truncated (20%). With one seed, accuracy per step is the same as random
+  problems. Seeds 1 and 2 are running.
+- Open question: whether the saving comes from the learnability model or only from choosing short problems. A run
+  that drops the learnability term and keeps only $1/C_i$ would answer it.
