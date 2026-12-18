@@ -224,6 +224,7 @@ success rates, power 4, features from the 0.6B SFT model) were chosen for 0.6B a
 | fixed short problems (1; seeds 1-2 at step 300: 50.7, 50.7) | 50.3 | 50.8 | 51.3 | 51.1 | 51.6 | 55.2M | never reaches 52 |
 | short-to-long ordering (1) | 50.7 | 51.1 | 52.1 | 51.3 | | | |
 | cost-aware, Thompson (1) | 49.8 | 50.6 | 50.9 | 51.4 | | | |
+| TSCL Online over levels (1) | 50.6 | 50.3 | 51.2 | 51.1 | 52.2 | 96.9M | reaches 52.0 at 94.4M (random 78.0M) |
 
 The fixed preference for short problems is cheap early but stalls below random problems; the learned teachers
 keep improving. Tokens to reach 52.0: random 78.0M, per-problem Kalman 69.2M, cost-aware 71.1M.
@@ -239,6 +240,8 @@ either way), all seeds so far:
 | fixed short problems | 0.38 / 0.07 | 0.66 / 0.04 | 0.73 / 0.04 |
 | short-to-long ordering | 0.12 / 0.23 | 0.30 / 0.23 | 0.33 / 0.25 |
 
+TSCL Online over levels (1 seed): no-gradient share 0.45 / 0.52 / 0.56, the same as random problems, and the
+same final accuracy (52.2).
 The short problems are soon always solved, so in the last 200 steps 77% of the fixed rule's problems give no
 gradient. The learned teachers follow the Student's success rates and keep the no-gradient share near 25-31%.
 

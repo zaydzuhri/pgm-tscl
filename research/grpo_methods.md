@@ -209,8 +209,10 @@ Mean test accuracy (%) over seeds, and the token ratio $r$ of section 7 (95% int
 | cost-aware per-problem Kalman | 3 | 50.6 | 51.9 | 52.5 (51.9, 52.6, 53.1) | 71.1M | 80.5M |
 | fixed: short problems, no model | 3 | 50.3 | 50.8 | 51.4 (51.6, 51.0, 51.7) | never | 59.6M |
 | fixed: short to long (1 seed) | 1 | 50.7 | 52.1 | 52.1 | 60.5M | 93.3M |
+| TSCL Online over levels (1 seed) | 1 | 50.6 | 51.2 | 52.2 | 94.4M | 96.9M |
 
-- The learned teachers end above random problems, with fewer tokens. The fixed preference for short problems
+- The per-problem teachers end above random problems, with fewer tokens. TSCL Online over levels ends where random
+  problems do (52.2), with the same share of no-gradient problems (56% in the last 200 steps). The fixed preference for short problems
   stalls below random problems and never reaches 51.5.
 - The reason is visible in the share of trained problems that give no gradient. Share whose 8 answers are all
   right / all wrong, steps 401 to 600:
