@@ -113,9 +113,38 @@ def plot_noisy(out, eval_path, clean_names):
     print("wrote", out)
 
 
+def plot_no_gradient(configs, out, window=50):
+    """Share of trained problems whose answers were all right or all wrong (no gradient), per window of steps,
+    mean over seeds, one line per config."""
+    import glob
+    figure, axis = plt.subplots(figsize=(6.4, 3.8), dpi=200)
+    style(axis)
+    for slot, config in enumerate(configs):
+        shares = defaultdict(list)                                   # window index -> per-problem no-gradient flags
+        for path in glob.glob(f"runs/grpo/{config}_s*/problems.jsonl"):
+            for line in open(path):
+                record = json.loads(line)
+                correct, count = np.array(record["correct"]), np.array(record["count"])
+                shares[(record["step"] - 1) // window] += list((correct == 0) | (correct == count))
+        if not shares:
+            continue
+        windows = sorted(shares)
+        steps = [(index + 0.5) * window for index in windows]
+        values = [100 * np.mean(shares[index]) for index in windows]
+        axis.plot(steps, values, color=SERIES[slot], linewidth=2, label=LABELS.get(config, config))
+    axis.set_xlabel("GRPO step", color=SECONDARY_INK, fontsize=10)
+    axis.set_ylabel("problems with no gradient (%)", color=SECONDARY_INK, fontsize=10)
+    axis.set_ylim(0, 100)
+    axis.legend(frameon=False, fontsize=8.5, labelcolor=PRIMARY_INK, loc="upper left")
+    figure.tight_layout()
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    figure.savefig(out)
+    print("wrote", out)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("figure", choices=["grpo", "noisy"])
+    parser.add_argument("figure", choices=["grpo", "noisy", "no_gradient"])
     parser.add_argument("--configs", nargs="+", default=["proportional_base", "problem_kalman_base",
                                                          "problem_kalman_cost_base", "short_problems_base"])
     parser.add_argument("--out", required=True)
@@ -123,6 +152,8 @@ def main():
     args = parser.parse_args()
     if args.figure == "grpo":
         plot_grpo(args.configs, args.out, args.start_accuracy, "results/grpo_eval.jsonl")
+    elif args.figure == "no_gradient":
+        plot_no_gradient(args.configs, args.out)
     else:
         plot_noisy(args.out, "results/pgm_eval.jsonl", ["sft_proportional_s0", "sft_proportional_s1"])
 

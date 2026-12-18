@@ -232,4 +232,4 @@ token ratio 0.96 [0.80, 1.20]. The teacher removes the same share of no-gradient
 answers are truncated less often (12% vs 15%), so there is less to save, and its accuracy per step is slightly
 lower. So the gain does not carry over to 1.7B without changes; we did not tune the teacher for this model.
 
-Figures: `research/figures/grpo_tokens_200.png`, `research/figures/grpo_tokens_600.png` (`research/plots.py`).
+Figures: `research/figures/grpo_tokens_200.png`, `research/figures/grpo_tokens_600.png`, `research/figures/grpo_no_gradient_600.png` (`research/plots.py`).
