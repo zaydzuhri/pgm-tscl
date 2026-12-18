@@ -157,6 +157,29 @@ The 0.6B base model mostly does not use a partial solution (with 75% given it of
 hints do not make hard problems learnable. Training on random hints hurts early (39.6 at step 50); with the Kalman
 learnability teacher choosing tasks it is closer to random problems without hints but still behind.
 
+### 600-step runs (3 seeds each, finished 21:50)
+| step | 300 | 400 | 500 | 600 |
+|---|---|---|---|---|
+| random problems | 51.7 | 51.8 | 52.1 | 52.2 (52.6, 51.7, 52.3) |
+| per-problem Kalman | 51.4 | 51.5 | 52.7 | 52.9 (52.7, 53.2, 52.7) |
+
+Token ratio over the 600 steps: 0.78 [0.67, 0.98]. Share of problems with no gradient, random problems: 0.48 /
+0.54 / 0.56 over steps 1-200 / 201-400 / 401-600; per-problem Kalman: 0.23 / 0.27 / 0.27.
+
+### Ablations of the cost-aware teacher (1 seed each, Dec 17 evening)
+| config | step 50 | step 100 | step 150 | step 200 | r |
+|---|---|---|---|---|---|
+| length only (no success model) | 48.1 | 49.8 | 50.1 | 50.0 | 0.57 |
+| cost-aware, base-model embeddings | 47.8 | 48.3 | 48.9 | 50.3 | 0.90 |
+
+Length only: 112k tokens per step, 40% no-gradient problems, levels 0.26 / 0.35 / 0.17 / 0.13 / 0.09 in the first
+150 steps, 51% of draws repeat a problem. Seeds 1-2 of both are running, plus `short_problems_base` (fixed
+sampling by (1 / reference tokens)^4, no model).
+
+### SFT: how often the teacher acts (running)
+TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
+10, 100 and 200 steps (`configs/teacher_every/`); the existing run acting every 50 steps scored 41.9 (SFT 43.0).
+
 ### DeepScaleR (dropped)
 We briefly considered training on DeepScaleR (40k competition problems), where most problems are too hard and
 selection should matter more. Dropped: it changes the training data, needs decontamination against the MATH test

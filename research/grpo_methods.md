@@ -187,5 +187,12 @@ Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of s
   0.55 to 0.76, 3 seeds). It uses 27% fewer tokens per step (125k vs 171k; 6% of its answers are truncated against
   15%), and its accuracy per step is the same or slightly higher (50.9 vs 50.6 at step 200; seeds 50.6, 50.9, 51.3
   against 50.3 to 51.0).
-- Open question: whether the saving comes from the learnability model or only from choosing short problems. A run
-  that drops the learnability term and keeps only $1/C_i$ would answer it.
+- Over 600 steps (2.5 epochs, 3 seeds each), the per-problem Kalman teacher ends higher, 52.9 (52.7, 53.2, 52.7)
+  against 52.2 (52.6, 51.7, 52.3) for random problems, with token ratio 0.78 [0.67, 0.98]. As the Student
+  improves, more random problems are always solved: the share of random problems with no gradient rises from 48%
+  (steps 1 to 200) to 56% (steps 401 to 600), while the teacher keeps it at 23% to 27%.
+- Ablations of the cost-aware teacher (1 seed each so far, 2 more running): keeping only the expected tokens
+  (no success model) gives token ratio 0.57 but stops improving after step 150 (50.1, then 50.0 at step 200); it
+  trains mostly on short level 1 and 2 problems and repeats half of them. Using the base model's own embeddings
+  instead of our SFT model's gives 0.90 (50.3 at step 200). A fixed curriculum of problems with short reference
+  solutions, without any model, is running as a control.
