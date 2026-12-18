@@ -81,7 +81,7 @@ With one corrupted bucket as large as all clean data (MATH test accuracy, 3 seed
 ordinary SFT on all data 36.9; uniform over the 6 buckets 40.8; TSCL Online 26.5 and 39.4 (2 seeds);
 TSCL Online with a target reward 40.0 (1 seed); Kalman transfer teacher 41.0; clean data only 41.5.
 With the corrupted examples split into 5 buckets (so uniform sampling also trains 50% on them; 3 seeds unless
-noted): uniform 37.3; TSCL Online 39.2; TSCL Online with a target reward 40.0 (2 seeds); Kalman transfer teacher
+noted): uniform 37.3; TSCL Online 39.2; TSCL Online with a target reward 39.9; Kalman transfer teacher
 40.4 (40.4, 40.4, 40.3). Figure: research/figures/sft_noisy.png.
 
 So, in SFT, a teacher choosing among buckets helps only when some buckets hurt the model. This matches Wu, Dyer

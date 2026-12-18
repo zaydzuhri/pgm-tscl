@@ -281,7 +281,7 @@ MATH test accuracy (number of seeds in brackets; corrupted share = share of trai
 | ordinary SFT on all data | 36.9 (3: 36.4, 37.2, 37.1) | 0.50 | (same data) 36.9 | 0.50 |
 | uniform over buckets | 40.8 (3: 40.7, 40.9, 40.7) | 0.17 | 37.3 (3: 36.3, 38.0, 37.6) | 0.50 |
 | TSCL Online (abs. learning progress of each bucket's val loss) | 26.5, 39.4 (2) | 0.50, 0.28 | 39.2 (3: 38.6, 39.1, 40.0) | 0.27-0.41 |
-| TSCL Online with a target reward (`online_target`) | 40.0 (1) | 0.47 | 40.0 (2: 40.1, 39.9) | 0.45-0.47 |
+| TSCL Online with a target reward (`online_target`) | 40.0 (1) | 0.47 | 39.9 (3: 40.1, 39.7, 39.9) | 0.05-0.47 |
 | Kalman transfer teacher | 41.0 (3: 41.4, 41.1, 40.5) | 0.03-0.05 | 40.4 (3: 40.4, 40.4, 40.3) | 0.22-0.29 |
 | clean data only (`sft_proportional`) | 41.5 (2: 41.9, 41.1) | 0 | 41.5 | 0 |
 
