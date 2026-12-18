@@ -1,0 +1,11 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "short_problems",
+  "teacher_unit": "problem",
+  "teacher_kwargs": {
+    "features_path": "results/success_rates/sft_qwen_dart_math_3000_lr1e5_wu02_features.npz",
+    "power": 4.0,
+    "floor": 0.05
+  },
+  "teacher_every": 2
+}

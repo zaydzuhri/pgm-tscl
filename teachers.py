@@ -23,6 +23,7 @@ Teacher and register it in TEACHERS.
 Paper notation kept as-is: Q (expected return per task), alpha (EMA learning rate), tau (Boltzmann
 temperature), K (buffer/window length), D (buffer of recent rewards).
 """
+import os
 from collections import deque
 
 import numpy as np
@@ -338,7 +339,26 @@ class SelfEvolvingCurriculumTeacher(Teacher):
         return {"values": np.round(self.values, 4).tolist()}
 
 
+class ShortProblemsTeacher(Teacher):
+    """Fixed curriculum without a model (the control for the cost-aware per-problem teachers): problem i is sampled
+    with probability proportional to (1 / (prompt tokens + reference solution tokens))^power, mixed with `floor`.
+    The token counts come from the problem features file; nothing is observed during training."""
+    needs_scores = False
+
+    def __init__(self, num_tasks, bucket_sizes, seed=0, features_path="", power=4.0, floor=0.05, **kwargs):
+        super().__init__(num_tasks, bucket_sizes, seed, **kwargs)
+        features = np.load(os.path.expandvars(features_path))
+        assert len(features["prompt_tokens"]) == num_tasks, "the features must be for the same problems, in the same order"
+        tokens = (features["prompt_tokens"] + features["solution_tokens"]).astype(np.float64)   # (N,)
+        probs = (tokens.mean() / tokens) ** power                                              # (N,)
+        self.probs = (1 - floor) * probs / probs.sum() + floor / num_tasks
+
+    def distribution(self):
+        return self.probs
+
+
 TEACHERS = {
+    "short_problems": ShortProblemsTeacher,
     "proportional": ProportionalTeacher,
     "sec": SelfEvolvingCurriculumTeacher,
     "problem_beta": ProblemBetaTeacher,
