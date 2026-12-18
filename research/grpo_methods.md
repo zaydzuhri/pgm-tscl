@@ -191,8 +191,18 @@ Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of s
   against 52.2 (52.6, 51.7, 52.3) for random problems, with token ratio 0.78 [0.67, 0.98]. As the Student
   improves, more random problems are always solved: the share of random problems with no gradient rises from 48%
   (steps 1 to 200) to 56% (steps 401 to 600), while the teacher keeps it at 23% to 27%.
-- Ablations of the cost-aware teacher (1 seed each so far, 2 more running): keeping only the expected tokens
-  (no success model) gives token ratio 0.57 but stops improving after step 150 (50.1, then 50.0 at step 200); it
-  trains mostly on short level 1 and 2 problems and repeats half of them. Using the base model's own embeddings
-  instead of our SFT model's gives 0.90 (50.3 at step 200). A fixed curriculum of problems with short reference
-  solutions, without any model, is running as a control.
+- Ablations at 200 steps (token ratio r against random problems):
+
+  | config | seeds | step 200 | tokens per step | no-gradient problems | r |
+  |---|---|---|---|---|---|
+  | cost-aware teacher | 3 | 50.9 | 125k | 24% | 0.63 [0.55, 0.76] |
+  | cost-aware, the base model's own embeddings | 3 | 50.7 | 128k | 24% | 0.70 [0.56, 0.90] |
+  | length only (no success model) | 3 | 49.7 | 101k | 55% | 0.68 [0.54, 0.94] |
+  | fixed sampling of short problems, no model | 1 | 50.5 | 101k | 47% | 0.53 |
+
+  The base model's own embeddings work about as well as our SFT model's, so no second model is needed. Without
+  the success model, final accuracy drops (49.7). But a fixed preference for problems with short reference
+  solutions, with no model at all, is as efficient over 200 steps (one seed so far): most of the 200-step saving
+  comes from training on problems with short answers. Running: 2 more seeds of that control, a short-to-long
+  ordering of all problems, and 600-step runs of the cost-aware teacher (3 seeds) and both controls, to test
+  whether a teacher that tracks the Student keeps improving where a fixed preference for short problems stalls.

@@ -176,6 +176,19 @@ Length only: 112k tokens per step, 40% no-gradient problems, levels 0.26 / 0.35 
 150 steps, 51% of draws repeat a problem. Seeds 1-2 of both are running, plus `short_problems_base` (fixed
 sampling by (1 / reference tokens)^4, no model).
 
+### Ablations with all seeds (23:50)
+| config | seeds | step 50 | 100 | 150 | 200 (seeds) | tokens per step | no-gradient | truncated | r |
+|---|---|---|---|---|---|---|---|---|---|
+| random problems | 5 | 47.7 | 48.8 | 49.8 | 50.6 (50.3-51.0) | 171k | 0.48 | 0.153 | 1 |
+| per-problem Kalman | 5 | 47.8 | 49.0 | 49.9 | 50.4 (49.2-51.8) | 155k | 0.24 | 0.092 | 0.87 [0.74, 1.03] |
+| cost-aware | 3 | 47.2 | 49.2 | 50.4 | 50.9 (50.6, 50.9, 51.3) | 125k | 0.24 | 0.058 | 0.63 [0.55, 0.76] |
+| cost-aware, base-model embeddings | 3 | 47.9 | 49.3 | 49.8 | 50.7 (50.3, 50.4, 51.2) | 128k | 0.24 | 0.056 | 0.70 [0.56, 0.90] |
+| length only | 3 | 47.9 | 49.4 | 49.5 | 49.7 (48.9, 50.0, 50.3) | 101k | 0.55 | 0.044 | 0.68 [0.54, 0.94] |
+| fixed short problems (no model) | 1 | 47.4 | 49.6 | 50.3 | 50.5 | 101k | 0.47 | 0.038 | 0.53 |
+
+Submitted at 23:55: short-to-long ordering (200 steps), short problems seeds 1-2, and 600-step runs of the
+cost-aware teacher (3 seeds), short problems (1) and short-to-long (1).
+
 ### SFT: how often the teacher acts (running)
 TSCL Online (Boltzmann, tau 0.01) in the 3,000-step setting (lr 1e-5, warmup 0.2) with the teacher acting every
 10, 100 and 200 steps (`configs/teacher_every/`); the existing run acting every 50 steps scored 41.9 (SFT 43.0).
