@@ -163,7 +163,13 @@ selection should matter more. Dropped: it changes the training data, needs decon
 set (434 problems share their first 60 characters with a test problem), and the 0.6B base model solves only 3.7%
 of MATH level 5 answers, so competition problems would be almost all unsolvable.
 
-### Cost-aware per-problem Kalman teacher (running)
+### Cost-aware per-problem Kalman teacher (3 seeds, finished 20:25)
+Mean over 3 seeds: 47.2, 49.2, 50.4, 50.9 at steps 50 to 200 (step 200 seeds: 50.6, 50.9, 51.3), 125k tokens per
+step, 5.8% of answers truncated (random problems: 171k, 15.3%). Curve-shift token ratio r = 0.63 [0.55, 0.76]:
+the first teacher that is clearly more efficient than random problems. Kalman learnability over levels with its
+3rd seed: r = 0.91 [0.76, 1.07], step 200 mean 50.2.
+
+First seed while running:
 A second hierarchical regression on the same features predicts each problem's mean log answer length; problems
 are sampled in proportion to (E[p (1 - p)] / expected tokens)^4, the learning signal per generated token. First 88
 steps: 117k tokens per step (random problems 172k, per-problem Kalman 140k), answers 401 tokens on average (579),

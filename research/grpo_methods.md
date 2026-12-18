@@ -164,18 +164,19 @@ config looks the same.
 ## 7. Results so far (Dec 17, 2026, evening)
 Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of section 6 (95% interval).
 
-| method | seeds | step 50 | step 100 | step 200 | tokens per step | $r$ |
-|---|---|---|---|---|---|---|
-| random problems | 5 | 47.7 | 48.8 | 50.6 | 171k | 1 |
-| per-problem Kalman (section 4) | 5 | 47.8 | 49.0 | 50.4 | 155k | 0.87 [0.75, 1.03] |
-| cost-aware per-problem Kalman (section 5) | 1 (2 more running) | 47.5 | 49.5 | running | 117k (first 88 steps) | |
+| method | seeds | step 50 | step 100 | step 150 | step 200 | tokens per step | answers truncated | $r$ |
+|---|---|---|---|---|---|---|---|---|
+| random problems | 5 | 47.7 | 48.8 | 49.8 | 50.6 | 171k | 15.3% | 1 |
+| per-problem Kalman (section 4) | 5 | 47.8 | 49.0 | 49.9 | 50.4 | 155k | 9.2% | 0.87 [0.74, 1.03] |
+| cost-aware per-problem Kalman (section 5) | 3 | 47.2 | 49.2 | 50.4 | 50.9 | 125k | 5.8% | 0.63 [0.55, 0.76] |
 
 - Neither teacher changes test accuracy per step beyond seed noise; the gain is in compute.
 - The per-problem Kalman teacher halves the problems that give no gradient (21% vs 45% over the first 88 steps)
   and uses 10% fewer tokens per step, mostly by avoiding hopeless problems with long answers. Its token ratio of
   0.87 is not significant with 5 seeds.
-- The cost-aware teacher cuts tokens per step by a third so far (117k vs 171k): its answers average 401 tokens
-  (579 for random problems) and 6% are truncated (20%). With one seed, accuracy per step is the same as random
-  problems. Seeds 1 and 2 are running.
+- The cost-aware teacher reaches the same test accuracy with 0.63 times the tokens of random problems (95% interval
+  0.55 to 0.76, 3 seeds). It uses 27% fewer tokens per step (125k vs 171k; 6% of its answers are truncated against
+  15%), and its accuracy per step is the same or slightly higher (50.9 vs 50.6 at step 200; seeds 50.6, 50.9, 51.3
+  against 50.3 to 51.0).
 - Open question: whether the saving comes from the learnability model or only from choosing short problems. A run
   that drops the learnability term and keeps only $1/C_i$ would answer it.
