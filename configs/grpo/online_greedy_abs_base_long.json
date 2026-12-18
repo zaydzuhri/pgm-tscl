@@ -1,0 +1,10 @@
+{
+  "model": "Qwen/Qwen3-0.6B-Base",
+  "teacher": "online",
+  "teacher_kwargs": {
+    "alpha": 0.1,
+    "policy": "greedy",
+    "epsilon": 0.1
+  },
+  "teacher_every": 2
+}
