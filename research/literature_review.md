@@ -126,6 +126,24 @@ venue or DOI page. Notes:
   - On small models the final-accuracy gains from problem selection are small, at most a few tenths of a point.
   - Most claims are about speed: fewer steps or rollouts to reach the same accuracy.
 
+## 6. Compute-aware problem selection for RL fine-tuning (checked Dec 18, 2026)
+- Zheng et al. 2025, GRESO, "Act Only When It Pays: Efficient Reinforcement Learning for LLM Reasoning via
+  Selective Rollouts", NeurIPS 2025, https://arxiv.org/abs/2506.02177.
+  - Method: skips prompts before generating answers if they gave zero reward variance in earlier epochs, skipping
+    probabilistically because about 20% of them become informative again.
+  - Result: up to 2.4x faster rollouts and 2.0x faster training, no loss in accuracy (self-reported).
+  - Closest to our per-problem teacher's effect (fewer no-gradient problems), with a per-problem history and no
+    model shared across problems.
+- Siwei Chen et al. 2026, QLPO, "Quadrant-weighted Sampling for Length-aware Policy Optimization", COLM 2026,
+  https://arxiv.org/abs/2607.21793 (abstract only).
+  - Uses answer length, but to resample answers within a group (short correct, long incorrect), not to choose
+    problems. Reports 30-70% shorter answers with the same accuracy.
+- Yangyang Ren et al. 2026, MaPP, https://arxiv.org/abs/2609.34990 (abstract only).
+  - A Beta posterior per prompt, used both to denoise GRPO's advantage and to score prompts for selection. No
+    length or token cost.
+- In this search we found no method that divides a problem's learnability by its expected token cost, as our
+  cost-aware teacher does.
+
 ## Implications for this project
 - RL fine-tuning: the clearest wins come from success probability near 0.5 (LILO, MoPPS, BOTS). The gains
   are mostly in speed.
