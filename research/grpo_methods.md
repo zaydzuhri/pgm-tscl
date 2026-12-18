@@ -1,10 +1,11 @@
 # TSCL teachers for GRPO on MATH: setup and methods
 
-This document describes the GRPO part of the project as of Dec 17, 2026: the training setup, how GRPO works and
+This document describes the GRPO part of the project as of Dec 18, 2026: the training setup, how GRPO works and
 why that makes the choice of training problems matter, how Teacher-Student Curriculum Learning (TSCL) maps onto
 it, and the two teachers that improve on random problems, with their models and update equations. Other teachers
 we tried (TSCL Online, a Kalman teacher over levels, a per-problem Beta teacher, SEC, Knapsack allocation of
-answers, a gradient-transfer teacher, hint tasks) did not improve on random problems; they are logged in
+answers, a gradient-transfer teacher, hint tasks, Thompson-sampling selection) did not improve on random problems
+or on the teachers below; they are logged in
 `research/notes.md`. Related work is in `research/literature_review.md`, and the SFT part is in
 `research/sft_conclusion.md`.
 
@@ -170,8 +171,10 @@ reach any accuracy ($r < 1$: more efficient). The 95% interval comes from resamp
 within the baseline) 1,000 times. Step 0 to 50 is left out because that is fast format learning, where every
 config looks the same.
 
-## 8. Results so far (Dec 17, 2026, evening)
-Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of section 7 (95% interval).
+## 8. Results (Dec 18, 2026)
+Mean test accuracy (%) over seeds, and the token ratio $r$ of section 7 (95% interval over seeds).
+
+### 200 steps
 
 | method | seeds | step 50 | step 100 | step 150 | step 200 | tokens per step | answers truncated | $r$ |
 |---|---|---|---|---|---|---|---|---|
@@ -179,30 +182,53 @@ Mean test accuracy (%) over seeds, tokens per step, and the token ratio $r$ of s
 | per-problem Kalman (section 4) | 5 | 47.8 | 49.0 | 49.9 | 50.4 | 155k | 9.2% | 0.87 [0.74, 1.03] |
 | cost-aware per-problem Kalman (section 5) | 3 | 47.2 | 49.2 | 50.4 | 50.9 | 125k | 5.8% | 0.63 [0.55, 0.76] |
 
-- Neither teacher changes test accuracy per step beyond seed noise; the gain is in compute.
-- The per-problem Kalman teacher halves the problems that give no gradient (21% vs 45% over the first 88 steps)
-  and uses 10% fewer tokens per step, mostly by avoiding hopeless problems with long answers. Its token ratio of
-  0.87 is not significant with 5 seeds.
-- The cost-aware teacher reaches the same test accuracy with 0.63 times the tokens of random problems (95% interval
-  0.55 to 0.76, 3 seeds). It uses 27% fewer tokens per step (125k vs 171k; 6% of its answers are truncated against
-  15%), and its accuracy per step is the same or slightly higher (50.9 vs 50.6 at step 200; seeds 50.6, 50.9, 51.3
-  against 50.3 to 51.0).
-- Over 600 steps (2.5 epochs, 3 seeds each), the per-problem Kalman teacher ends higher, 52.9 (52.7, 53.2, 52.7)
-  against 52.2 (52.6, 51.7, 52.3) for random problems, with token ratio 0.78 [0.67, 0.98]. As the Student
-  improves, more random problems are always solved: the share of random problems with no gradient rises from 48%
-  (steps 1 to 200) to 56% (steps 401 to 600), while the teacher keeps it at 23% to 27%.
-- Ablations at 200 steps (token ratio r against random problems):
+- Over 200 steps, neither teacher changes test accuracy per step beyond seed noise; the gain is in compute. The
+  cost-aware teacher reaches the same accuracy with 0.63 times the tokens of random problems.
+- The per-problem Kalman teacher halves the problems that give no gradient (21% vs 45% over the first 88 steps),
+  mostly by avoiding hopeless problems with long answers.
+- Ablations and controls (3 seeds unless noted):
 
-  | config | seeds | step 200 | tokens per step | no-gradient problems | r |
-  |---|---|---|---|---|---|
-  | cost-aware teacher | 3 | 50.9 | 125k | 24% | 0.63 [0.55, 0.76] |
-  | cost-aware, the base model's own embeddings | 3 | 50.7 | 128k | 24% | 0.70 [0.56, 0.90] |
-  | length only (no success model) | 3 | 49.7 | 101k | 55% | 0.68 [0.54, 0.94] |
-  | fixed sampling of short problems, no model | 1 | 50.5 | 101k | 47% | 0.53 |
+  | config | step 200 | tokens per step | $r$ |
+  |---|---|---|---|
+  | cost-aware, the base model's own embeddings as features | 50.7 | 128k | 0.70 [0.56, 0.90] |
+  | cost-aware without the success model (expected tokens only) | 49.7 | 101k | 0.68 [0.54, 0.92] |
+  | cost-aware with Thompson-sampling selection | 50.0 | 103k | 0.68 [0.52, 0.95] |
+  | fixed: sample problems by $(1 / \text{reference tokens})^4$, no model | 50.4 | 103k | 0.58 [0.51, 0.71] |
+  | fixed: all problems ordered from short to long (1 seed) | 50.1 | 153k | 0.89 |
 
-  The base model's own embeddings work about as well as our SFT model's, so no second model is needed. Without
-  the success model, final accuracy drops (49.7). But a fixed preference for problems with short reference
-  solutions, with no model at all, is as efficient over 200 steps (one seed so far): most of the 200-step saving
-  comes from training on problems with short answers. Running: 2 more seeds of that control, a short-to-long
-  ordering of all problems, and 600-step runs of the cost-aware teacher (3 seeds) and both controls, to test
-  whether a teacher that tracks the Student keeps improving where a fixed preference for short problems stalls.
+  The base model's own embeddings work about as well as our SFT model's, so no second model is needed. Over 200
+  steps, a fixed preference for problems with short reference solutions is as efficient as the cost-aware
+  teacher: early on, most of the saving comes from training on problems with short answers.
+
+### 600 steps (2.5 epochs)
+
+| method | seeds | step 200 | step 400 | step 600 (seeds) | tokens to reach 52.0 | tokens at step 600 |
+|---|---|---|---|---|---|---|
+| random problems | 3 | 50.7 | 51.8 | 52.2 (52.6, 51.7, 52.3) | 78.0M | 98.3M |
+| per-problem Kalman | 3 | 50.8 | 51.5 | **52.9** (52.7, 53.2, 52.7) | 69.2M | 94.2M |
+| cost-aware per-problem Kalman | 3 | 50.6 | 51.9 | 52.5 (51.9, 52.6, 53.1) | 71.1M | 80.5M |
+| fixed: short problems, no model | 3 | 50.3 | 50.8 | 51.4 (51.6, 51.0, 51.7) | never | 59.6M |
+| fixed: short to long (1 seed) | 1 | 50.7 | 52.1 | 52.1 | 60.5M | 93.3M |
+
+- The learned teachers end above random problems, with fewer tokens. The fixed preference for short problems
+  stalls below random problems and never reaches 51.5.
+- The reason is visible in the share of trained problems that give no gradient. Share whose 8 answers are all
+  right / all wrong, steps 401 to 600:
+
+  | method | all right | all wrong |
+  |---|---|---|
+  | random problems | 30% | 26% |
+  | per-problem Kalman | 17% | 9% |
+  | cost-aware per-problem Kalman | 23% | 8% |
+  | fixed: short problems | 73% | 4% |
+
+  As the Student improves, the short problems become always solved, and the fixed rule keeps choosing them. The
+  teachers follow the Student's success rates, so they move on to problems that are still informative.
+
+### Qwen3-1.7B-Base (200 steps, 1 seed each; 2 more seeds running)
+Same teacher settings and problem features as for 0.6B. Random problems 64.5, cost-aware teacher 64.1 at step
+200; 171k vs 152k tokens per step, 47% vs 28% no-gradient problems, token ratio 0.91. The teacher removes the same
+share of no-gradient problems, but fewer of the larger model's answers are truncated (12% vs 15%), so the saving
+in tokens is smaller.
+
+Figures: `research/figures/grpo_tokens_200.png`, `research/figures/grpo_tokens_600.png` (`research/plots.py`).
