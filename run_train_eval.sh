@@ -21,9 +21,13 @@ config=$1; seed=$2; shift 2
 name="$(basename "$config" .json)_s$seed"
 echo "job $SLURM_JOB_ID on $(hostname), $(date): $config seed $seed $*"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
-# 40-48GB GPUs need micro-batches for the logits of batch 32 x 2048 tokens; 80GB GPUs do not.
+# Micro-batches of at most 32 examples x 2048 tokens fit on 80GB GPUs, and of at most 8 on 40-48GB GPUs.
+# The batch size is read from the config (default 32), or from a --batch_size flag if one is given.
 memory=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
-accumulation=1; [ "$memory" -lt 70000 ] && accumulation=4
+batch_size=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1])).get('batch_size', 32))" "$config")
+extra=("$@"); for i in "${!extra[@]}"; do [ "${extra[$i]}" = --batch_size ] && batch_size=${extra[$((i + 1))]}; done
+max_micro_batch=32; [ "$memory" -lt 70000 ] && max_micro_batch=8
+accumulation=$(( (batch_size + max_micro_batch - 1) / max_micro_batch ))
 # Preempted jobs are requeued with the same arguments: train.py resumes from its checkpoint, and a run that
 # already finished is not trained again.
 # Up to 5 attempts, in case a start fails for a passing reason (a retry resumes from the checkpoint). The venv
