@@ -297,30 +297,21 @@ def plot_sft_ablation_losses(out):
         for axis, kind in zip(row_axes, ["train", "val"]):
             style(axis)
             lowest, start = np.inf, None
+            # the 5-levels-or-7-subjects row is not zoomed: the 7-subject run has its own, much higher validation loss
+            zoom = kind == "val" and not any(key == "subject" for key, _, _, _ in curves)
             for key, label, color, linestyle in curves:
                 runs = SFT_RUNS[key][:1] if key == "every10" else SFT_RUNS[key]    # every 10 steps: seeds 1-2 cancelled
                 steps, mean, error, count = loss_curve(runs, kind)
                 note = "" if count == 3 else f" ({count} seed{'s' if count > 1 else ''})"
-                target = axis
-                if kind == "val" and key == "subject":
-                    # its own held-out set (32 per subject), on another scale: a small inset with its own axis
-                    target = axis.inset_axes([0.1, 0.1, 0.3, 0.27])   # below the curves, which start high
-                    style(target)
-                    target.tick_params(labelsize=8)
-                    target.set_xlim(0, 3000)
-                    target.set_title("TSCL, 7 subjects, on its own validation set", fontsize=8.5,
-                                     color=PRIMARY_INK, loc="left")
-                    axis.plot([], [], color=color, linewidth=2, label=label.replace(" (other validation set, see note)",
-                                                                                     " (inset)"))
-                elif kind == "val":
+                if zoom:
                     lowest = min(lowest, (mean - error).min())
                     start = mean[0]
-                target.fill_between(steps, mean - error, mean + error, color=color, alpha=0.15, linewidth=0)
-                target.plot(steps, mean, color=color, linestyle=linestyle, linewidth=1.6 if kind == "train" else 2,
-                            label=None if target is not axis else label + note)
-            if kind == "val":
+                axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.15, linewidth=0)
+                axis.plot(steps, mean, color=color, linestyle=linestyle, linewidth=1.6 if kind == "train" else 2,
+                          label=label + note)
+            if zoom:
                 axis.set_ylim(np.floor((lowest - 0.002) * 200) / 200, validation_top)
-                axis.text(60, validation_top - 0.0015, f"step 0 (base model): {start:.3f}, above the axis",
+                axis.text(230, validation_top - 0.0015, f"step 0 (base model): {start:.3f}, above the axis",
                           fontsize=8.5, color=SECONDARY_INK, va="top", ha="left")
             axis.set_xlim(0, 3000)
             axis.set_title(f"{title}: {'train' if kind == 'train' else 'validation'} loss", color=PRIMARY_INK,
@@ -339,11 +330,11 @@ def plot_sft_ablation_losses(out):
         "200 steps. It is measured on each run's own batches, so it also depends on the mix of levels the teacher "
         "chooses.",
         "Validation loss: mean token loss on one reference solution of each held-out problem, every 50 steps from "
-        "step 0 (the base model). The held-out problems are 32 per level (160 problems). The axes stop at 0.45 so "
-        "that the late differences are visible; the step-0 value is written in each panel. The 7-subject run holds "
-        "out 32 per subject instead (224 other problems), so its validation loss is measured on a different set and "
-        "is not comparable with the others; it is shown in an inset with its own axis. It is higher mainly because "
-        "of Number Theory (1.36 at step 0) and Intermediate Algebra (1.16).",
+        "step 0 (the base model). The held-out problems are 32 per level (160 problems). Except in the third row, the "
+        "axes stop at 0.45 so that the late differences are visible; the step-0 value is written in those panels. "
+        "The 7-subject run holds out 32 per subject instead (224 other problems), so its validation loss is measured "
+        "on a different set and is not comparable with the others. It is higher mainly because of Number Theory "
+        "(1.36 at step 0) and Intermediate Algebra (1.16).",
     ]
     figure.text(0.01, 0.004, "\n".join(textwrap.fill(note, 185) for note in notes), ha="left", va="bottom",
                 color=SECONDARY_INK, fontsize=9.5, linespacing=1.35)
