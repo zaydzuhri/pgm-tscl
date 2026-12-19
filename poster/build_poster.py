@@ -58,6 +58,7 @@ def font(size, bold):
 def math_as_text(latex):
     """A plain string about as wide as the rendered inline math."""
     latex = re.sub(r"\\(mid)", "|", latex)
+    latex = re.sub(r"\\leftarrow", " <- ", latex)
     latex = re.sub(r"\\(alpha|tau|propto|exp|left|right|,)", lambda match: {"exp": "exp"}.get(match.group(1), "a"),
                    latex)
     latex = re.sub(r"[_^{}\\]", "", latex)
@@ -70,11 +71,12 @@ def text_lines(value, width, size, bold=False):
     lines = []
     for paragraph in value.split("\n"):
         # Inline math is one unbreakable word; tags are dropped (bold parts are measured as bold).
-        tokens = re.findall(r"\\\(.*?\\\)|<b>.*?</b>|[^\s]+", paragraph)
+        tokens = re.findall(r"\\\(.*?\\\)[^\s]*|<b>.*?</b>|[^\s]+", paragraph)
         words = []
         for token in tokens:
             if token.startswith("\\("):
-                words.append((math_as_text(token[2:-2]), True, True))
+                end = token.index("\\)")
+                words.append((math_as_text(token[2:end]) + token[end + 2:], True, True))
             elif token.startswith("<b>"):
                 words += [(word, True, False) for word in html.unescape(re.sub(r"<[^>]+>", "", token)).split()]
             else:
@@ -303,14 +305,14 @@ def graphical_model(poster, x, y, width):
     Returns its height."""
     purple, blue, orange = SECTION_COLORS["1"][0], "#1f6fcf", "#e8622a"
     centers = [x + width * fraction for fraction in (0.08, 0.385, 0.69)]
-    node = 88
+    node = 80
     shape = {
         "a": f"rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor={purple};strokeWidth=3;{FONT}fontSize=28;",
         "s": f"ellipse;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor={INDIGO};strokeWidth=3;{FONT}fontSize=28;",
         "o": f"ellipse;whiteSpace=wrap;html=1;fillColor=#cfe1f7;strokeColor={blue};strokeWidth=3;{FONT}fontSize=28;",
         "r": f"rhombus;whiteSpace=wrap;html=1;fillColor=#fde3cf;strokeColor={orange};strokeWidth=3;{FONT}fontSize=24;",
     }
-    rows = {"a": y + 16, "s": y + 196, "o": y + 376}
+    rows = {"a": y + 8, "s": y + 160, "o": y + 312}
     subscripts = ["t", "t+1", "t+2"]
     ids = {}
     for column, (center, subscript) in enumerate(zip(centers, subscripts)):
@@ -332,7 +334,7 @@ def graphical_model(poster, x, y, width):
                                ("o", "scores<br>(observed)", blue)]:
         poster.text(label, centers[2] + node / 2 + 16, rows[kind], x + width - centers[2] - node / 2 - 16, node,
                     size=SMALL, color=color, bold=True, valign="middle", count=False)
-    return 492
+    return 400
 
 
 def build(figures):
@@ -343,127 +345,128 @@ def build(figures):
     # ------------------------------------------------------------------ 1. TSCL as a POMDP (column 1)
     column = Column(poster, COLUMN_X[0], COLUMN_WIDTHS[0])
     column.section("1", "TSCL as a POMDP")
-    column.paragraph("A teacher chooses which tasks the student trains on, so that it learns faster than with a "
-                     "fixed or random order (Matiisen et al., 2017).")
+    column.paragraph("A teacher picks the mix of tasks the student trains on, so that it learns faster than with a "
+                     "fixed or random order (Matiisen et al., 2017).", after=10)
     column.space(graphical_model(poster, column.x, column.y, column.width), after=12)
     column.table([
-        ("Hidden state", "the student's weights \\(s_t\\)"),
-        ("Action", "the next mix of tasks \\(a_t\\)"),
-        ("Observation", "noisy validation scores \\(o_t\\)"),
-        ("Reward", "score gain \\(r_t = o_t - o_{t-1}\\)"),
-    ], key_width=185, size=29)
+        ("Hidden state", "student weights \\(s_t\\)"),
+        ("Action", "mix of tasks \\(a_t\\) for round \\(t\\)"),
+        ("Observation", "validation score per task \\(o_t(k)\\)"),
+        ("Reward", "\\(r_t(k) = o_t(k) - o_{t-1}(k)\\)"),
+    ], key_width=170, size=26)
     column.bullets([
-        "Without actions, this is an HMM.",
-        "An ideal teacher keeps a belief \\(p(s_t \\mid o_{1:t}, a_{1:t-1})\\) and updates it by filtering, as in "
-        "the forward algorithm.",
-        "TSCL's teachers do not keep a belief. They use bandit rules on score changes, an approximate solution of "
-        "the POMDP. TSCL Online, for each task \\(k\\):",
-    ], after=6)
-    column.paragraph("\\(Q_{t+1}(k) = \\alpha\\, r_t(k) + (1-\\alpha)\\, Q_t(k)\\)<br>"
-                     "\\(a_t(k) \\propto \\exp\\left(|Q_t(k)|/\\tau\\right)\\)", size=36, align="center", after=24)
+        "Without actions, this is an HMM. An ideal teacher filters a belief \\(p(s_t \\mid o_{1:t}, a_{1:t-1})\\), "
+        "as in the forward algorithm.",
+        "TSCL keeps no belief. It simplifies the POMDP to a bandit with one arm per task.",
+    ])
+    column.heading("TSCL round \\(t\\)", size=CARD_TITLE, after=4)
+    column.bullets([
+        "train on batches whose tasks are drawn from \\(a_t\\),",
+        "measure the score \\(o_t(k)\\) and the learning progress \\(r_t(k)\\) of every task \\(k\\),",
+        "update every \\(Q(k)\\) and choose \\(a_{t+1}\\) from \\(|Q|\\).",
+    ], size=26, after=14)
+    column.heading("Teacher variants", size=CARD_TITLE, after=4)
+    column.table([
+        ("Online", "\\(Q(k) \\leftarrow \\alpha\\, r_t(k) + (1-\\alpha)\\, Q(k)\\)"),
+        ("Window", "the same, with \\(r_t(k)\\) replaced by the slope of the last \\(K\\) scores"),
+        ("Sampling", "\\(Q(k)\\) is a random one of the last \\(K\\) rewards of task \\(k\\)"),
+        ("Policy", "ε-greedy on \\(|Q|\\), or Boltzmann: \\(a_{t+1}(k) \\propto \\exp(|Q(k)|/\\tau)\\)"),
+    ], key_width=125, size=25, after=4)
+    column.paragraph("With \\(|Q|\\), tasks that are being forgotten are trained too.", size=SMALL, color=SECONDARY,
+                     after=20)
 
     def assumptions(inner):
-        inner.heading("Hidden assumptions", color=HIGHLIGHT_TEXT, size=CARD_TITLE)
-        inner.paragraph("TSCL's rules only work if:", size=30, after=4)
-        inner.bullets(["the scores are reliable (low noise),", "training on a task helps mostly that task,",
-                       "the student starts from zero."], size=30, after=10, bullet_color=HIGHLIGHT_BAR)
-        inner.paragraph("All three hold in the paper (LSTM, addition). <b>Do they still hold when the student is "
-                        "an LLM fine-tuned on math?</b>", size=30, after=0)
-    column.panel(HIGHLIGHT, assumptions, bar=HIGHLIGHT_BAR, after=0)
+        inner.paragraph("<b>Hidden assumptions:</b> reliable scores, tasks that are learned separately, and a "
+                        "student that starts from zero. They hold for LSTM addition. <b>Do they hold for an LLM "
+                        "fine-tuned on math?</b>", size=26, after=0)
+    column.panel(HIGHLIGHT, assumptions, bar=HIGHLIGHT_BAR, pad=18, after=0)
     columns.append(column)
 
     # ------------------------------------------------------------------ 2. Reproduction (column 2)
     column = Column(poster, COLUMN_X[1], COLUMN_WIDTHS[1])
     column.section("2", "Reproduction of TSCL: LSTM addition")
     column.bullets([
-        "Task \\(k\\): add two numbers of up to \\(k\\) digits (\\(k\\) = 1 to 9). An LSTM encoder-decoder is "
-        "trained from scratch.",
-        "One round: 40,960 training problems, then the teacher sees the accuracy on ~455 validation problems "
-        "per task.",
+        "Task \\(k\\): add two numbers of up to \\(k\\) digits, \\(k\\) = 1 to 9. An LSTM encoder-decoder learns "
+        "from scratch.",
+        "Round: 40,960 training problems, then scores on ~455 validation problems per task.",
     ])
-    column.heading("Rounds until the task is solved", after=4)
+    column.heading("Rounds until solved (99% validation accuracy)", after=2)
     column.figure("reproduction_rounds", figures)
-    column.heading("Task mix and accuracy per task (seed 0 of the Sampling teacher, on \\(r\\) instead of "
-                   "\\(|r|\\))", after=4)
+    column.heading("Task mix and accuracy per task (Sampling teacher on \\(r\\) instead of \\(|r|\\), seed 0)",
+                   after=2)
     column.figure("reproduction_distribution", figures, after=8)
     column.paragraph("All TSCL teachers solve the task in 4,900 to 7,700 rounds on average, close to the paper. "
-                     "Uniform sampling and the manual curriculum do not solve it in 20,000 rounds. The teacher "
-                     "moves from short to long numbers, one length at a time.", after=34)
+                     "Uniform sampling and the manual curriculum do not. The teacher moves from short to long "
+                     "numbers.", after=30)
 
     # ------------------------------------------------------------------ 3. LLM SFT (columns 2 and 3)
     column.section("3", "TSCL for LLM SFT on MATH")
     column.bullets([
-        "Tasks: the 5 MATH difficulty levels.",
-        "Every 50 steps (one round), the teacher sees the accuracy on 32 held-out problems per level and sets "
-        "the next mix of levels.",
-        "Teachers: TSCL Online and Window (ε-greedy or Boltzmann), and TSCL Sampling.",
-        "Baseline: ordinary SFT, the same data in random order.",
-    ], after=0)
+        "Tasks \\(k\\): the 5 MATH levels. Round: 50 steps. Score: accuracy on 32 held-out problems per level.",
+        "Teachers: the variants of Section 1. Baseline: ordinary SFT, the same data in random order.",
+    ], after=14)
+    column.heading("Setup", size=27, after=4)
+    column.table([
+        ("Model", "Qwen3-0.6B-Base, plain prompt"),
+        ("Data", "DART-Math pool: 1.6M correct solutions for the 7,500 MATH training problems (about 210 "
+                 "each)"),
+        ("SFT", "3,000 steps × 32 examples, AdamW, cosine schedule. Teachers: "
+                "<span style=\"white-space:nowrap\">lr 2e-5</span>, "
+                "<span style=\"white-space:nowrap\">1 seed</span>. Ablations: "
+                "<span style=\"white-space:nowrap\">lr 1e-5</span>, 3 seeds."),
+        ("Test", "MATH-500 every 200 steps, and the full MATH test (5,000 problems) after the last step"),
+    ], key_width=95, size=24, after=0)
     columns.append(column)
 
     column = Column(poster, COLUMN_X[2], COLUMN_WIDTHS[2], color=SECTION_COLORS["3"][0])
-    # "Setup" sits on the same line as the section titles, and the table's top rule lines up with their rules.
-    column.space(60 - text_height("Setup", column.width, CARD_TITLE, bold=True))
-    column.heading("Setup", size=CARD_TITLE, after=0)
-    column.table([
-        ("Model", "Qwen3-0.6B-Base, plain prompt"),
-        ("Data", "DART-Math pool: 1.6M correct solutions of the 7,500 MATH training problems, about 210 per "
-                 "problem"),
-        ("SFT", "3,000 steps × 32 examples, AdamW, cosine schedule. Teachers: "
-                "<span style=\"white-space:nowrap\">lr 2e-5</span>, 1 seed. Ablations: "
-                "<span style=\"white-space:nowrap\">lr 1e-5</span>, 3 seeds."),
-        ("Test", "MATH-500 every 200 steps, and the full MATH test (5,000 problems) after the last step"),
-    ], key_width=100)
-    column.heading("Test accuracy of every TSCL teacher (1 seed each)", after=4)
-    column.figure("teacher_comparison", figures, after=6)
-    column.paragraph("All teachers end between 38.9% and 41.4% on the full MATH test, and ordinary SFT at 41.1%.",
-                     size=SMALL, color=SECONDARY)
-    column.heading("What the teacher chooses and sees (Window, Boltzmann)", after=4)
-    column.figure("teacher_view", figures, after=6)
-    column.paragraph("The teacher puts about half of the data on level 3 for the first 1,000 steps, then spreads "
-                     "it almost evenly. After step 200, the scores rise much less than they fluctuate, so the "
-                     "teacher mostly reacts to noise.", size=SMALL, color=SECONDARY)
-    column.heading("Algebra only (lr 1e-5, 1 seed each)", after=4)   # the heading has no line break risk
-    column.figure("algebra", figures, after=6)
-    column.paragraph("Training data and test problems from Algebra only. The curves cross many times. With 124 test "
-                     "problems, the standard error is about 4.4 points.", size=SMALL, color=SECONDARY, after=0)
+    column.heading("MATH-500 accuracy of every TSCL teacher (1 seed each)", after=4)
+    column.figure("teacher_comparison", figures, after=4)
+    column.paragraph("In brackets: full MATH test accuracy at the end. No teacher is clearly better than ordinary "
+                     "SFT.", size=SMALL, color=SECONDARY)
+    column.heading("What the Window (Boltzmann) teacher chooses and sees", after=4)
+    column.figure("teacher_view", figures, after=4)
+    column.paragraph("About half of the data goes to level 3 for 1,000 steps, then the mix is almost even. After "
+                     "step 200, the scores on 32 problems fluctuate more than they rise.", size=SMALL,
+                     color=SECONDARY)
+    column.heading("Algebra only (lr 1e-5, 1 seed each)", after=4)
+    column.figure("algebra", figures, after=4)
+    column.paragraph("The curves cross many times. With 124 test problems, one standard error is about 4.4 "
+                     "points.", size=SMALL, color=SECONDARY, after=0)
     columns.append(column)
 
     # ------------------------------------------------------------------ 4. Interpretation and conclusion (column 4)
     color = SECTION_COLORS["4"][0]
-    column = Column(poster, COLUMN_X[3], COLUMN_WIDTHS[3])
+    column = Column(poster, COLUMN_X[3], COLUMN_WIDTHS[3], color=color)
     column.section("4", "Why TSCL does not help")
-    for title, argument in [
+    column.paragraph("Plots: MATH-500 accuracy over 3,000 training steps, mean of 3 seeds with a standard-error "
+                     "band. In brackets: full MATH test at the end.", size=SMALL, color=SECONDARY, after=14)
+    for title, argument, plot_names in [
         ("4.1  The student does not start from zero",
-         "The LSTM learns addition from random weights, but the LLM already knows math. 94% of its MATH-500 gain "
-         "comes in the first 200 steps. Fixed mixes of levels end within 0.4 points of each other, except easy "
-         "levels only."),
+         "94% of the SFT gain comes in the first 200 steps (dashed line), on every level at once. "
+         "Fixed mixes of levels end within 0.4 points, except one with only easy levels.",
+         ["levels_sft"]),
         ("4.2  The original teacher saw more data",
-         "Per round, the LSTM teacher saw 40,960 training problems and ~455 validation problems per task. Ours "
-         "sees 1,600 examples and 32 problems per level. Acting every 10 to 200 steps or using larger batches "
-         "does not change the result."),
+         "Per round, the LSTM teacher had 40,960 problems and ~455 per task to score. Ours has 1,600 and 32. "
+         "Acting less often or larger batches do not help (every 10 steps: 1 seed; batch 128: 2 of 3 seeds).",
+         ["ablation_frequency", "ablation_batch"]),
         ("4.3  Levels are not separate tasks",
-         "In addition, k-digit sums need (k−1)-digit sums first. MATH levels share most skills, so training on "
-         "any level helps all levels. Using the 7 subjects as tasks does not help either."),
+         "In addition, k digits need k−1 digits first. MATH levels share most skills, and the 7 subjects as "
+         "tasks do not help either.", ["ablation_buckets"]),
         ("4.4  Accuracy is a noisy signal",
-         "On 32 problems, accuracy changes between rounds with a standard deviation of 6.2 points, while the real "
-         "gain is about 0.15 points per round. Adding the validation loss to the score does not help."),
+         "On 32 problems, accuracy moves ±6.2 points between rounds, against a real gain of ~0.15 points per "
+         "round. Adding the validation loss to the score does not help.", ["ablation_score"]),
     ]:
-        column.heading(title, size=28, color=color, after=2)
-        column.paragraph(argument, size=26, after=18)
-    column.heading("Full MATH test accuracy of all ablations", size=26, color=color, after=4)
-    column.figure("ablation_summary", figures, after=4)
-    column.paragraph("Large dots: mean. Small dots: seeds (2 for fixed mixes, 3 otherwise). Dashed line: ordinary "
-                     "SFT.", size=SMALL, color=SECONDARY, after=24)
+        column.heading(title, size=28, after=2)
+        column.paragraph(argument, size=25, after=4)
+        for name in plot_names:
+            column.figure(name, figures, after=4 if name != plot_names[-1] else 18)
 
     def conclusion(inner):
-        inner.paragraph("<b>Conclusion.</b> TSCL relies on reliable scores, separate tasks and a student that starts "
-                        "from zero. These hold for an LSTM learning addition, but not for LLM SFT on MATH. No TSCL "
-                        "teacher and no ablation is clearly better than ordinary SFT.", size=27, color="#ffffff",
-                        after=0)
-    column.panel(DEEP_PURPLE, conclusion, after=12)
+        inner.paragraph("<b>Conclusion.</b> TSCL's assumptions hold for LSTM addition but not for LLM SFT on MATH. "
+                        "No teacher or ablation clearly beats ordinary SFT.", size=25, color="#ffffff", after=0)
+    column.panel(DEEP_PURPLE, conclusion, pad=16, after=8)
     column.paragraph("Matiisen et al. (2017) Teacher-Student Curriculum Learning · Hendrycks et al. (2021) MATH · "
-                     "Tong et al. (2024) DART-Math · Qwen Team (2025) Qwen3", size=18, color=SECONDARY, after=0)
+                     "Tong et al. (2024) DART-Math · Qwen Team (2025) Qwen3", size=17, color=SECONDARY, after=0)
     columns.append(column)
 
     for number, column in enumerate(columns, start=1):

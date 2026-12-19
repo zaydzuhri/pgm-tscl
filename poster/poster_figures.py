@@ -142,12 +142,14 @@ def figure_reproduction_distribution(width, height, run="reproduction/runs/sampl
         style(axis)
     top.stackplot(steps, probs.T, colors=TEAL_RAMP, linewidth=0, rasterized=True)   # dense: keep the SVG small
     top.set_ylim(0, 1)
-    top.set_ylabel("task mix", color=SECONDARY_INK)
+    top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
+    top.set_ylabel("share of\neach task", color=SECONDARY_INK)
     top.grid(False)
     for task in range(9):
         bottom.plot(steps, scores[:, task], color=TEAL_RAMP[task], linewidth=1.6, rasterized=True)
     bottom.set_ylim(0, 1.02)
-    bottom.set_ylabel("val. accuracy", color=SECONDARY_INK)
+    bottom.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
+    bottom.set_ylabel("validation\naccuracy", color=SECONDARY_INK)
     bottom.set_xlabel("teacher round (40,960 training problems each)", color=SECONDARY_INK)
     bottom.set_xlim(0, steps[-1])
     # colour key: one row of swatches, light = 1 digit, dark = 9 digits
@@ -189,42 +191,30 @@ def test_curve(run):
 
 
 def figure_teacher_comparison(width, height):
-    """Left: MATH-500 accuracy during training for every teacher. Right: final accuracy on the full MATH test,
-    which also serves as the colour key."""
+    """MATH-500 accuracy during training for every teacher, full width; the legend (above the plot) gives each
+    run's final full-MATH-test accuracy."""
     final = final_accuracy()
-    figure, (left, right) = plt.subplots(1, 2, figsize=(width, height), gridspec_kw={"width_ratios": [2.7, 1]})
-    style(left)
+    figure, axis = plt.subplots(figsize=(width, height))
+    style(axis)
     for run, label, color in TEACHER_RUNS:
         steps, accuracy = test_curve(run)
-        left.plot(steps, accuracy, color=color, linewidth=2.6 if label == "ordinary SFT" else 2,
-                  zorder=3 if label == "ordinary SFT" else 2)
-    left.set_xlim(0, 3000)
-    left.set_ylim(25, 45)
-    left.set_yticks([25, 30, 35, 40, 45])
-    left.set_xlabel("training step", color=SECONDARY_INK)
-    left.set_ylabel("MATH-500 accuracy (%)", color=SECONDARY_INK)
-    style(right)
-    right.grid(False, axis="y")
-    for row, (run, label, color) in enumerate(TEACHER_RUNS):
-        value = final[os.path.basename(run)]
-        right.scatter([value], [row], s=120, color=color, edgecolors="white", linewidths=1.5, zorder=3)
-        right.text(1.03, row, f"{value:.1f}", va="center", ha="left", color=PRIMARY_INK, fontsize=14,
-                   transform=matplotlib.transforms.blended_transform_factory(right.transAxes, right.transData))
-    sft = final[os.path.basename(TEACHER_RUNS[0][0])]
-    right.axvline(sft, color=BASELINE_INK, linewidth=1.2, linestyle=(0, (3, 3)), zorder=1)
-    right.set_yticks(range(len(TEACHER_RUNS)), [label for _, label, _ in TEACHER_RUNS], color=PRIMARY_INK,
-                     fontsize=14)
-    right.set_ylim(len(TEACHER_RUNS) - 0.5, -0.5)
-    right.set_xlim(38, 42)
-    right.set_xticks([38, 40, 42])
-    right.set_xlabel("full MATH test (%)", color=SECONDARY_INK)
-    figure.tight_layout(pad=0.3, w_pad=1.2, rect=(0, 0, 0.95, 1))   # room for the numbers on the right
+        is_baseline = label == "ordinary SFT"
+        axis.plot(steps, accuracy, color=color, linewidth=2.8 if is_baseline else 2.1, zorder=3 if is_baseline else 2,
+                  label=f"{label} ({final[os.path.basename(run)]:.1f})")
+    axis.set_xlim(0, 3000)
+    axis.set_ylim(25, 45)
+    axis.set_yticks([25, 30, 35, 40, 45])
+    axis.set_xlabel("training step", color=SECONDARY_INK)
+    axis.set_ylabel("MATH-500 accuracy (%)", color=SECONDARY_INK)
+    axis.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0, 1, 0.1), mode="expand", ncol=3,
+                labelcolor=PRIMARY_INK, handlelength=1.2, handletextpad=0.5, fontsize=13.5, borderaxespad=0.2)
+    figure.tight_layout(pad=0.3)
     return finish(figure, "teacher_comparison")
 
 
 def figure_teacher_view(width, height, run=FEATURED_TEACHER):
     """What one teacher chooses (top: its mix of levels, changed every 50 steps) and what it sees (bottom:
-    accuracy on 32 validation problems per level)."""
+    accuracy on 32 validation problems per level). The level key is one row above the plots."""
     records = read_log(run)
     train = [record for record in records if record["type"] == "train" and "probs" in record]
     steps = np.array([0] + [record["step"] for record in train])
@@ -242,16 +232,95 @@ def figure_teacher_view(width, height, run=FEATURED_TEACHER):
     top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
     top.set_ylabel("share of\neach level", color=SECONDARY_INK)
     for level in range(5):
-        bottom.plot(round_steps, scores[:, level], color=LEVEL_RAMP[level], linewidth=2)
+        bottom.plot(round_steps, scores[:, level], color=LEVEL_RAMP[level], linewidth=2.1)
     bottom.set_ylim(0, 100)
     bottom.set_xlim(0, 3000)
     bottom.set_ylabel("validation\naccuracy (%)", color=SECONDARY_INK)
     bottom.set_xlabel("training step", color=SECONDARY_INK)
-    handles, labels = top.get_legend_handles_labels()
-    figure.legend(handles[::-1], labels[::-1], frameon=False, loc="center right", fontsize=14, handlelength=1.0,
-                  borderaxespad=0.1)
-    figure.tight_layout(pad=0.3, h_pad=0.6, rect=(0, 0, 0.87, 1))
+    top.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0, 1, 0.1), mode="expand", ncol=5,
+               fontsize=14, handlelength=1.0, borderaxespad=0.2)
+    figure.tight_layout(pad=0.3, h_pad=0.6)
     return finish(figure, "teacher_view")
+
+
+def mean_curve(runs, value=lambda record: 100 * record["test_acc"]):
+    """Mean and standard error over runs of a quantity logged at each evaluation (MATH-500 accuracy by
+    default), using the runs that reached each step."""
+    by_step = {}
+    for run in runs:
+        path = os.path.join(ROOT, run, "log.jsonl")
+        if not os.path.exists(path):
+            continue
+        for record in read_log(run):
+            if record["type"] == "eval":
+                by_step.setdefault(record["step"], []).append(value(record))
+    steps = np.array(sorted(by_step))
+    mean = np.array([np.mean(by_step[step]) for step in steps])
+    error = np.array([np.std(by_step[step], ddof=1) / np.sqrt(len(by_step[step])) if len(by_step[step]) > 1
+                      else 0.0 for step in steps])
+    return steps, mean, error
+
+
+def compact_figure(width, height):
+    """One plot with a fixed plot area (the same in every section-4 figure, so they line up) and room on the
+    right for the legend."""
+    figure = plt.figure(figsize=(width, height))
+    left, bottom, plot_width, top = 0.62, 0.3, 2.95, 0.1                     # inches
+    axis = figure.add_axes([left / width, bottom / height, plot_width / width, (height - bottom - top) / height])
+    return figure, axis
+
+
+def compact_axis(axis, ylim=(25, 46)):
+    style(axis)
+    axis.set_xlim(0, 3000)
+    axis.set_ylim(*ylim)
+    axis.set_xticks([0, 1000, 2000, 3000])
+    axis.tick_params(labelsize=12.5)   # no x label: the poster says once that these are training steps
+
+
+def side_legend(axis, title=None):
+    legend = axis.legend(frameon=False, loc="center left", bbox_to_anchor=(1.03, 0.5), labelcolor=PRIMARY_INK,
+                handlelength=1.3, handletextpad=0.5, labelspacing=0.3, fontsize=13, title=title, title_fontsize=13,
+                alignment="left", borderaxespad=0)
+    figure = axis.figure
+    right = legend.get_window_extent(figure.canvas.get_renderer()).x1 / figure.dpi      # inches
+    if right > figure.get_figwidth() - 0.02:
+        print(f"WARNING: the legend ends at {right:.2f} in, past the figure width {figure.get_figwidth():.2f} in")
+
+
+def figure_ablation_curves(width, height, name, curves):
+    """Compact MATH-500 curves for section 4: (label, runs, color, linestyle) per curve, mean of the seeds with a
+    standard-error band; the legend on the right gives the final full-MATH-test accuracy (mean of the finished
+    seeds)."""
+    final = final_accuracy()
+    figure, axis = compact_figure(width, height)
+    compact_axis(axis)
+    for label, runs, color, linestyle in curves:
+        steps, mean, error = mean_curve(runs)
+        finished = [final[os.path.basename(run)] for run in runs if os.path.basename(run) in final]
+        note = f"{np.mean(finished):.1f}" if finished else "running"   # seed counts are given in the poster text
+        axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.13, linewidth=0)
+        axis.plot(steps, mean, color=color, linewidth=2.2, linestyle=linestyle, label=f"{label} ({note})")
+    axis.set_ylabel("MATH-500 (%)", color=SECONDARY_INK, fontsize=13)
+    side_legend(axis)
+    return finish(figure, name)
+
+
+def figure_levels_sft(width, height):
+    """Ordinary SFT (3 seeds): MATH-500 accuracy of each level during training. All levels jump in the first
+    200 steps."""
+    figure, axis = compact_figure(width, height)
+    compact_axis(axis, ylim=(0, 100))
+    axis.set_yticks([0, 50, 100])
+    for level in range(1, 6):
+        steps, mean, error = mean_curve(plots.SFT_RUNS["sft"],
+                                        value=lambda record, level=level: 100 * record["test_acc_by_level"][f"L{level}"])
+        axis.fill_between(steps, mean - error, mean + error, color=LEVEL_RAMP[level - 1], alpha=0.15, linewidth=0)
+        axis.plot(steps, mean, color=LEVEL_RAMP[level - 1], linewidth=2.2, label=f"level {level}")
+    axis.axvline(200, color=BASELINE_INK, linewidth=1.1, linestyle=(0, (3, 3)))
+    axis.set_ylabel("MATH-500 (%)", color=SECONDARY_INK, fontsize=13)
+    side_legend(axis, title="ordinary SFT, 3 seeds")
+    return finish(figure, "levels_sft")
 
 
 def figure_algebra(width, height):
@@ -272,89 +341,49 @@ def figure_algebra(width, height):
     return finish(figure, "algebra")
 
 
-# Section 4: the final full-MATH-test accuracy of every ablation, in blocks that share an ordinary-SFT reference.
-ABLATION_GROUPS = [   # header, blocks; a block is a list of (label, runs), its first row is the reference
-    ("Fixed mixes of levels, 1,000 steps", [[
-        ("ordinary SFT", ["sft_proportional_s0", "sft_proportional_s1"]),
-        ("easy levels only (1-2)", ["fixed_easy_s0", "fixed_easy_s1"]),
-        ("uniform over levels", ["uniform_s0", "uniform_s1"]),
-        ("hard levels only (4-5)", ["fixed_hard_s0", "fixed_hard_s1"]),
-    ]]),
-    ("TSCL Online, 3,000 steps", [[
-        ("ordinary SFT", plots.SFT_RUNS["sft"]),
-        ("TSCL, every 50 steps", plots.SFT_RUNS["every50"]),
-        ("every 10 steps (1 seed)", plots.SFT_RUNS["every10"][:1]),     # seeds 1-2 were cancelled
-        ("every 100 steps", plots.SFT_RUNS["every100"]),
-        ("every 200 steps", plots.SFT_RUNS["every200"]),
-        ("7 subjects as tasks", plots.SFT_RUNS["subject"]),
-        ("accuracy + loss as score", plots.SFT_RUNS["accuracy_and_loss"]),
-    ]]),
-    ("Larger batches, 3,000 steps", [
-        [("SFT, batch 64", plots.SFT_RUNS["sft_bs64"]), ("TSCL, batch 64", plots.SFT_RUNS["tscl_bs64"])],
-        [("SFT, batch 128", plots.SFT_RUNS["sft_bs128"]), ("TSCL, batch 128", plots.SFT_RUNS["tscl_bs128"])],
-    ]),
-]
-
-
-def figure_ablation_summary(width, height):
-    final = final_accuracy()
-    figure, axis = plt.subplots(figsize=(width, height))
-    style(axis)
-    axis.grid(False, axis="y")
-    row, ticks, tick_labels, tick_colors = 0, [], [], []
-    header_transform = matplotlib.transforms.blended_transform_factory(figure.transFigure, axis.transData)
-    for header, blocks in ABLATION_GROUPS:
-        axis.text(0.01, row, header, va="center", ha="left", color=PRIMARY_INK, fontsize=16, fontweight="bold",
-                  transform=header_transform)
-        row += 1
-        for block in blocks:
-            first_row, reference = row, None
-            for position, (label, runs) in enumerate(block):
-                values = [final[os.path.basename(run)] for run in runs if os.path.basename(run) in final]
-                is_reference = position == 0
-                color = BASELINE_INK if is_reference or header.startswith("Fixed") else SERIES[1]
-                if values:
-                    mean = np.mean(values)
-                    reference = mean if is_reference else reference
-                    if len(values) > 1:
-                        axis.scatter(values, np.full(len(values), row), s=26, color=color, alpha=0.45,
-                                     linewidths=0, zorder=2)
-                    axis.scatter([mean], [row], s=110, color=color, edgecolors="white", linewidths=1.5, zorder=3)
-                    if len(values) < len(runs):
-                        label = f"{label} ({len(values)} of {len(runs)} seeds)"
-                    axis.text(max(values) + 0.12, row, f"{mean:.1f}", va="center", ha="left",
-                              color=PRIMARY_INK, fontsize=15)
-                else:
-                    axis.text(38.1 + 2.0, row, "still training", va="center", ha="left", color=SECONDARY_INK,
-                              fontsize=13.5, style="italic")
-                ticks.append(row)
-                tick_labels.append(label)
-                tick_colors.append(PRIMARY_INK if is_reference else SECONDARY_INK)
-                row += 1
-            if reference is not None:   # the block's ordinary-SFT mean, as a dashed line over its rows
-                axis.plot([reference, reference], [first_row - 0.4, row - 0.6], color=BASELINE_INK, linewidth=1.2,
-                          linestyle=(0, (3, 3)), zorder=1)
-        row += 0.4
-    axis.set_yticks(ticks, tick_labels, fontsize=15.5)
-    for tick, color in zip(axis.get_yticklabels(), tick_colors):
-        tick.set_color(color)
-    axis.tick_params(axis="y", length=0)
-    axis.set_ylim(row - 0.9, -0.6)
-    axis.set_xlim(38, 45.4)
-    axis.set_xticks([38, 40, 42, 44])
-    axis.set_xlabel("full MATH test accuracy (%)", color=SECONDARY_INK)
-    figure.tight_layout(pad=0.3)
-    return finish(figure, "ablation_summary")
+# Section 4: compact curves, ordinary SFT in gray and TSCL Online (Boltzmann, every 50 steps) in orange.
+TSCL = SERIES[1]
+ABLATIONS = {
+    "ablation_frequency": [
+        ("ordinary SFT", plots.SFT_RUNS["sft"], BASELINE_INK, "-"),
+        ("every 10 steps", plots.SFT_RUNS["every10"][:1], SERIES[0], "-"),      # seeds 1-2 were cancelled
+        ("every 50 steps", plots.SFT_RUNS["every50"], TSCL, "-"),
+        ("every 100 steps", plots.SFT_RUNS["every100"], SERIES[2], "-"),
+        ("every 200 steps", plots.SFT_RUNS["every200"], SERIES[3], "-"),
+    ],
+    "ablation_batch": [
+        ("SFT, batch 32", plots.SFT_RUNS["sft"], SERIES[0], "-"),
+        ("TSCL, batch 32", plots.SFT_RUNS["every50"], SERIES[0], "--"),
+        ("SFT, batch 64", plots.SFT_RUNS["sft_bs64"], SERIES[2], "-"),
+        ("TSCL, batch 64", plots.SFT_RUNS["tscl_bs64"], SERIES[2], "--"),
+        ("SFT, batch 128", plots.SFT_RUNS["sft_bs128"], SERIES[6], "-"),
+        ("TSCL, batch 128", plots.SFT_RUNS["tscl_bs128"], SERIES[6], "--"),
+    ],
+    "ablation_buckets": [
+        ("ordinary SFT", plots.SFT_RUNS["sft"], BASELINE_INK, "-"),
+        ("TSCL, 5 levels", plots.SFT_RUNS["every50"], TSCL, "-"),
+        ("TSCL, 7 subjects", plots.SFT_RUNS["subject"], SERIES[6], "-"),
+    ],
+    "ablation_score": [
+        ("ordinary SFT", plots.SFT_RUNS["sft"], BASELINE_INK, "-"),
+        ("TSCL, accuracy", plots.SFT_RUNS["every50"], TSCL, "-"),
+        ("TSCL, accuracy + loss", plots.SFT_RUNS["accuracy_and_loss"], SERIES[6], "-"),
+    ],
+}
 
 
 # Sizes in inches: 8.7 in wide for the poster's wide middle columns, 6.5 in for the outer ones.
 FIGURE_SIZES = {
-    "reproduction_rounds": (8.7, 3.9),
-    "reproduction_distribution": (8.7, 5.5),
-    "teacher_comparison": (8.7, 4.1),
-    "teacher_view": (8.7, 4.9),
-    "algebra": (8.7, 2.9),
-    "ablation_summary": (6.5, 6.8),
+    "reproduction_rounds": (8.7, 2.75),
+    "reproduction_distribution": (8.7, 5.3),
+    "teacher_comparison": (8.7, 5.8),
+    "teacher_view": (8.7, 5.9),
+    "algebra": (8.7, 3.9),
+    "levels_sft": (6.5, 1.85),
+    "ablation_frequency": (6.5, 1.85),
+    "ablation_batch": (6.5, 2.0),
+    "ablation_buckets": (6.5, 1.8),
+    "ablation_score": (6.5, 1.8),
 }
 FIGURE_FUNCTIONS = {
     "reproduction_rounds": figure_reproduction_rounds,
@@ -362,7 +391,9 @@ FIGURE_FUNCTIONS = {
     "teacher_comparison": figure_teacher_comparison,
     "teacher_view": figure_teacher_view,
     "algebra": figure_algebra,
-    "ablation_summary": figure_ablation_summary,
+    "levels_sft": figure_levels_sft,
+    **{name: (lambda width, height, name=name: figure_ablation_curves(width, height, name, ABLATIONS[name]))
+       for name in ABLATIONS},
 }
 
 
