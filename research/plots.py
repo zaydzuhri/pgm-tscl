@@ -3,6 +3,7 @@
   uv run research/plots.py grpo --configs proportional_base problem_kalman_base problem_kalman_cost_base \
       short_problems_base --out research/figures/grpo_tokens.png
   uv run research/plots.py noisy --out research/figures/sft_noisy.png
+  uv run research/plots.py sft_ablations --out research/figures/sft_ablations.png
 
 grpo:  MATH test accuracy against tokens processed (prompts and answers), mean over seeds, one line per config.
 noisy: MATH test accuracy of SFT with a bucket of corrupted examples, one bar per method (mean over seeds, with
@@ -142,9 +143,110 @@ def plot_no_gradient(configs, out, window=50):
     print("wrote", out)
 
 
+# SFT ablations at 3,000 steps. Seed 0 of ordinary SFT and of TSCL every 50 steps are older runs with the same settings.
+SFT_RUNS = {
+    "sft": ["runs/sft_qwen_dart_math_3000_lr1e5_wu02", "runs/pgm/sft_proportional_3000_s1", "runs/pgm/sft_proportional_3000_s2"],
+    "every50": ["runs/tscl_online_qwen_dart_math_3000_lr1e5_wu02", "runs/pgm/tscl_online_boltzmann_every50_s1",
+                "runs/pgm/tscl_online_boltzmann_every50_s2"],
+}
+for key, pattern in [("every10", "tscl_online_boltzmann_every10_s{}"), ("every100", "tscl_online_boltzmann_every100_s{}"),
+                     ("every200", "tscl_online_boltzmann_every200_s{}"), ("subject", "tscl_online_boltzmann_every50_subject_s{}"),
+                     ("accuracy_and_loss", "tscl_online_boltzmann_every50_accuracy_and_loss_s{}"),
+                     ("sft_bs64", "sft_proportional_3000_bs64_s{}"), ("sft_bs128", "sft_proportional_3000_bs128_s{}"),
+                     ("sft_bs256", "sft_proportional_3000_bs256_s{}"), ("tscl_bs64", "tscl_online_boltzmann_every50_bs64_s{}"),
+                     ("tscl_bs128", "tscl_online_boltzmann_every50_bs128_s{}"), ("tscl_bs256", "tscl_online_boltzmann_every50_bs256_s{}")]:
+    SFT_RUNS[key] = [f"runs/pgm/{pattern.format(seed)}" for seed in range(3)]
+BASELINE_INK = "#666666"   # ordinary SFT, the reference line in every panel
+
+
+def sft_curves(key, eval_path):
+    """MATH-500 accuracy during training (mean and standard error over the seeds that reached each step), and the
+    final full-MATH-test accuracy of the finished seeds."""
+    final = {}
+    for path in [eval_path, "results/old_runs_eval.jsonl"]:
+        for line in open(path):
+            record = json.loads(line)
+            final.setdefault(record["name"], 100 * record["accuracy"])
+    by_step = defaultdict(list)
+    finished = []
+    for run in SFT_RUNS[key]:
+        log_path = os.path.join(run, "log.jsonl")
+        if not os.path.exists(log_path):
+            continue
+        for line in open(log_path):
+            record = json.loads(line)
+            if record["type"] == "eval":
+                by_step[record["step"]].append(100 * record["test_acc"])
+        if os.path.basename(run) in final:
+            finished.append(final[os.path.basename(run)])
+    steps = np.array(sorted(by_step))
+    mean = np.array([np.mean(by_step[step]) for step in steps])
+    error = np.array([np.std(by_step[step], ddof=1) / np.sqrt(len(by_step[step])) if len(by_step[step]) > 1 else 0
+                      for step in steps])
+    return steps, mean, error, finished, len(SFT_RUNS[key])
+
+
+def draw_curve(axis, key, label, color, eval_path, linestyle="-"):
+    steps, mean, error, finished, planned = sft_curves(key, eval_path)
+    if not len(steps):
+        return
+    if len(finished) == planned or (planned == 3 and key == "every10" and finished):
+        seeds = f"{len(finished)} seed{'s' if len(finished) > 1 else ''}"
+    else:
+        seeds = f"{len(finished)} of {planned} seeds done"
+    final = f", final {np.mean(finished):.1f}" if finished else ""
+    trained = steps > 0                     # step 0 (the base model, 27.2%) would flatten the rest of the curve
+    steps, mean, error = steps[trained], mean[trained], error[trained]
+    axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.12, linewidth=0)
+    axis.plot(steps, mean, color=color, linewidth=2, linestyle=linestyle, label=f"{label} ({seeds}{final})")
+
+
+def plot_sft_ablations(out, eval_path):
+    """Four panels of MATH-500 accuracy during training (mean over seeds, band = standard error over seeds), each with
+    ordinary SFT as the reference. The legend gives the final accuracy on the full MATH test set."""
+    panels = [
+        ("How often the teacher acts", [("every10", "TSCL, every 10 steps"), ("every50", "TSCL, every 50 steps"),
+                                        ("every100", "TSCL, every 100 steps"), ("every200", "TSCL, every 200 steps")]),
+        ("Buckets", [("every50", "TSCL, 5 levels"), ("subject", "TSCL, 7 subjects")]),
+        ("Teacher's score", [("every50", "TSCL, validation accuracy"), ("accuracy_and_loss", "TSCL, validation accuracy + loss")]),
+    ]
+    figure, axes = plt.subplots(2, 2, figsize=(12, 8.4), dpi=200, sharey=True)
+    for axis, (title, curves) in zip(axes.flat, panels):
+        style(axis)
+        draw_curve(axis, "sft", "ordinary SFT", BASELINE_INK, eval_path)
+        for slot, (key, label) in enumerate(curves):
+            draw_curve(axis, key, label, SERIES[slot], eval_path)
+        axis.set_title(title, color=PRIMARY_INK, fontsize=11)
+    axis = axes.flat[3]
+    style(axis)
+    batch_colors = {32: SERIES[0], 64: SERIES[1], 128: SERIES[2]}   # distinct hues: a one-hue ramp made the six lines unreadable
+    for batch_size, color in batch_colors.items():
+        suffix = "" if batch_size == 32 else f"_bs{batch_size}"
+        draw_curve(axis, "sft" + suffix, f"ordinary SFT, batch {batch_size}", color, eval_path)
+        draw_curve(axis, ("every50" if batch_size == 32 else "tscl" + suffix), f"TSCL, batch {batch_size}", color,
+                   eval_path, linestyle="--")
+    axis.set_title("Batch size (3,000 steps each, so larger batches see more data)", color=PRIMARY_INK, fontsize=11)
+    for axis in axes.flat:
+        axis.set_xlim(0, 3000)
+        axis.set_ylim(33, 46)
+        axis.legend(frameon=False, fontsize=8.5, labelcolor=PRIMARY_INK, loc="lower right")
+    for axis in axes[1]:
+        axis.set_xlabel("training step (batch of 32 examples unless noted)", color=SECONDARY_INK, fontsize=10)
+    for axis in axes[:, 0]:
+        axis.set_ylabel("MATH-500 accuracy (%)", color=SECONDARY_INK, fontsize=10)
+    figure.text(0.5, 0.005, "Lines: MATH-500 accuracy every 200 steps, mean over seeds; bands: standard error over seeds. "
+                "The base model scores 27.2% before training.\n\"final\" is the accuracy on the full MATH test set "
+                "(5,000 problems) after 3,000 steps, mean over the finished seeds.",
+                ha="center", va="bottom", color=SECONDARY_INK, fontsize=9)
+    figure.tight_layout(rect=(0, 0.04, 1, 1))
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    figure.savefig(out)
+    print("wrote", out)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("figure", choices=["grpo", "noisy", "no_gradient"])
+    parser.add_argument("figure", choices=["grpo", "noisy", "no_gradient", "sft_ablations"])
     parser.add_argument("--configs", nargs="+", default=["proportional_base", "problem_kalman_base",
                                                          "problem_kalman_cost_base", "short_problems_base"])
     parser.add_argument("--out", required=True)
@@ -154,6 +256,8 @@ def main():
         plot_grpo(args.configs, args.out, args.start_accuracy, "results/grpo_eval.jsonl")
     elif args.figure == "no_gradient":
         plot_no_gradient(args.configs, args.out)
+    elif args.figure == "sft_ablations":
+        plot_sft_ablations(args.out, "results/pgm_eval.jsonl")
     else:
         plot_noisy(args.out, "results/pgm_eval.jsonl", ["sft_proportional_s0", "sft_proportional_s1"])
 

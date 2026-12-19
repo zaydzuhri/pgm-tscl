@@ -154,14 +154,14 @@ about 0.7 points per run). Seed 0 of ordinary SFT and of TSCL every 50 steps are
 
 | run | seeds | MATH test | mean |
 |---|---|---|---|
-| ordinary SFT, batch 32 | 3 | 43.0, 42.0, 42.1 | 42.4 |
+| ordinary SFT, batch 32 | 3 | 43.0, 42.0, 42.1 | 42.3 |
 | TSCL every 10 steps | 1 | 41.9 | 41.9 |
 | TSCL every 50 steps | 3 | 41.9, 41.5, 42.7 | 42.0 |
 | TSCL every 100 steps | 3 | 41.8, 42.0, 42.3 | 42.0 |
 | TSCL every 200 steps | 3 | 42.1, 41.9, 41.6 | 41.9 |
 | TSCL, subjects as buckets | 3 | 42.7, 42.0, 42.5 | 42.4 |
-| TSCL, validation accuracy and loss as the score | 3 | 41.6, 41.6, 42.0 | 41.7 |
-| ordinary SFT, batch 64 | 3 | 43.4, 43.7, 43.0 | 43.4 |
+| TSCL, validation accuracy and loss as the score | 3 | 41.6, 41.6, 42.0 | 41.8 |
+| ordinary SFT, batch 64 | 3 | 43.4, 43.7, 43.0 | 43.3 |
 | TSCL, batch 64 | 3 | 42.9, 42.9, 43.8 | 43.2 |
 | ordinary SFT, batch 128 | 2 of 3 | 44.0, 43.7 | 43.9 |
 | TSCL, batch 128 | 0 of 3 | running | |
@@ -170,4 +170,9 @@ about 0.7 points per run). Seed 0 of ordinary SFT and of TSCL every 50 steps are
 With 3 seeds, the standard error of a mean is about 0.3 points, so differences under about 0.8 points between
 two rows are not significant. No TSCL variant beats ordinary SFT. The update frequency, the buckets and the
 score make no measurable difference. Larger batches (with the same number of steps, so more data) help both
-ordinary SFT and TSCL by about the same amount.
+ordinary SFT and TSCL by about the same amount. Means are computed from the unrounded accuracies.
+
+Figure: `research/figures/sft_ablations.png` (`uv run research/plots.py sft_ablations --out research/figures/sft_ablations.png`),
+MATH-500 accuracy every 200 steps for the four ablations. Every run, ordinary SFT included, peaks early
+(step 200), drops by 3 to 5 points while the learning rate warms up to its peak at step 600, and then recovers.
+No TSCL variant is consistently above ordinary SFT at any point of training.
