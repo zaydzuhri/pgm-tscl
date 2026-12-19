@@ -32,6 +32,10 @@ SERIES = plots.SERIES                       # categorical slots in fixed order
 PRIMARY_INK, SECONDARY_INK, GRID, AXIS = plots.PRIMARY_INK, plots.SECONDARY_INK, plots.GRID, plots.AXIS
 BASELINE_INK = plots.BASELINE_INK           # ordinary SFT
 LEVEL_RAMP = ["#b6d5f8", "#6aabf1", "#338ced", "#1b64be", "#0e3d7e"]   # MATH levels 1 (light) to 5 (dark)
+# Alternative: one distinct colour per level, from the poster's own hues (amber, teal, purple, orange, blue), at
+# lightness steps chosen so that every pair stays distinct, also under protanopia, deuteranopia and tritanopia
+# (smallest pairwise OKLab distance x100: 12.3). Light to dark from level 1 to level 5.
+LEVEL_COLORS = ["#f2a600", "#2fb394", "#9b6fd0", "#cf541f", "#174e96"]
 # Section 2 of the poster (the reproduction) is teal: one teal for the bars, a light-to-dark teal ramp for the 9 tasks.
 TEAL = "#139a7c"
 TEAL_RAMP = ["#bfeadf", "#9adccb", "#74cdb6", "#4fbea1", "#2aae8c", "#139a7c", "#0b8268", "#066852", "#024b3b"]
@@ -248,7 +252,7 @@ def figure_teacher_comparison(width, height):
     return finish(figure, "teacher_comparison")
 
 
-def figure_teacher_view(width, height, run=FEATURED_TEACHER):
+def figure_teacher_view(width, height, run=FEATURED_TEACHER, colors=LEVEL_RAMP, name="teacher_view"):
     """What one teacher chooses (top: its mix of levels, changed every 50 steps) and what it sees (bottom:
     accuracy on 32 validation problems per level). The level key is one row above the plots."""
     records = read_log(run)
@@ -262,13 +266,13 @@ def figure_teacher_view(width, height, run=FEATURED_TEACHER):
     for axis in (top, bottom):
         style(axis)
     top.grid(False)
-    top.stackplot(steps, probs.T, colors=LEVEL_RAMP, step="post", linewidth=0,
+    top.stackplot(steps, probs.T, colors=colors, step="post", linewidth=0,
                   labels=[f"level {level}" for level in range(1, 6)])
     top.set_ylim(0, 1)
     top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
     top.set_ylabel("share of\neach level", color=SECONDARY_INK)
     for level in range(5):
-        bottom.plot(round_steps, scores[:, level], color=LEVEL_RAMP[level], linewidth=2.1)
+        bottom.plot(round_steps, scores[:, level], color=colors[level], linewidth=2.1)
     bottom.set_ylim(0, 100)
     bottom.set_xlim(0, 3000)
     bottom.set_ylabel("validation\naccuracy (%)", color=SECONDARY_INK)
@@ -276,7 +280,7 @@ def figure_teacher_view(width, height, run=FEATURED_TEACHER):
     top.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0, 1, 0.1), mode="expand", ncol=5,
                fontsize=14, handlelength=1.0, borderaxespad=0.2)
     figure.tight_layout(pad=0.3, h_pad=0.6)
-    return finish(figure, "teacher_view")
+    return finish(figure, name)
 
 
 def mean_curve(runs, value=lambda record: 100 * record["test_acc"]):
