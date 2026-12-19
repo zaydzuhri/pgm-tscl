@@ -144,3 +144,30 @@ On addition and multiplication (1 seed each, accuracy every 100 or 200 steps), t
 first evaluation: on addition the Kalman transfer teacher is at 78.8% at step 100 (uniform 72.2%, TSCL Online
 73.2%), on multiplication the Kalman learnability teacher is at 23.3% at step 200 (uniform 21.6%). From the
 third evaluation on, all are within about 1 point, except short-to-long, which is behind on addition until step 600.
+
+## Ablations at 3,000 steps: final MATH test accuracy (Dec 19, 08:00)
+
+Setting: 3,000 steps, learning rate 1e-5 with 20% warmup, TSCL Online with Boltzmann policy and validation
+accuracy as the score, teacher every 50 steps unless noted. Full MATH test set (5,000 problems, standard error
+about 0.7 points per run). Seed 0 of ordinary SFT and of TSCL every 50 steps are the older runs
+`sft_qwen_dart_math_3000_lr1e5_wu02` and `tscl_online_qwen_dart_math_3000_lr1e5_wu02` (same settings, older code).
+
+| run | seeds | MATH test | mean |
+|---|---|---|---|
+| ordinary SFT, batch 32 | 3 | 43.0, 42.0, 42.1 | 42.4 |
+| TSCL every 10 steps | 1 | 41.9 | 41.9 |
+| TSCL every 50 steps | 3 | 41.9, 41.5, 42.7 | 42.0 |
+| TSCL every 100 steps | 3 | 41.8, 42.0, 42.3 | 42.0 |
+| TSCL every 200 steps | 3 | 42.1, 41.9, 41.6 | 41.9 |
+| TSCL, subjects as buckets | 3 | 42.7, 42.0, 42.5 | 42.4 |
+| TSCL, validation accuracy and loss as the score | 3 | 41.6, 41.6, 42.0 | 41.7 |
+| ordinary SFT, batch 64 | 3 | 43.4, 43.7, 43.0 | 43.4 |
+| TSCL, batch 64 | 3 | 42.9, 42.9, 43.8 | 43.2 |
+| ordinary SFT, batch 128 | 2 of 3 | 44.0, 43.7 | 43.9 |
+| TSCL, batch 128 | 0 of 3 | running | |
+| batch 256, both | 0 of 3 | running | |
+
+With 3 seeds, the standard error of a mean is about 0.3 points, so differences under about 0.8 points between
+two rows are not significant. No TSCL variant beats ordinary SFT. The update frequency, the buckets and the
+score make no measurable difference. Larger batches (with the same number of steps, so more data) help both
+ordinary SFT and TSCL by about the same amount.
