@@ -87,6 +87,8 @@ class Config:
     n_train_acc_per_bucket: int = 32    # training examples per task whose accuracy is also measured at each eval (0 = skip)
     val_loss_every: int = 50            # optimizer steps between validation-loss measurements (0 = never)
     eval_at_start: bool = True
+    eval_val: bool = True               # also measure the validation accuracy at each test eval. False saves time when the
+                                        # validation set is large; the Teacher's own rounds still measure it.
     test_size: int = 500                # 0 = full test set
     gen_batch_size: int = 64
     max_new_tokens: int = 1024
@@ -446,26 +448,28 @@ def main():
           - train: a fixed subset of the training examples, per task. A gap between train and val/test
             accuracy shows how much the Student is fitting its training data instead of generalizing."""
         start_time = time.time()
-        eval_examples = test_examples + val_examples + train_acc_examples
-        print(f"[eval] step {step}: generating answers for {len(test_examples)} test + {len(val_examples)} val + "
+        eval_val_examples = val_examples if config.eval_val else []
+        eval_examples = test_examples + eval_val_examples + train_acc_examples
+        print(f"[eval] step {step}: generating answers for {len(test_examples)} test + {len(eval_val_examples)} val + "
               f"{len(train_acc_examples)} train problems (up to {config.max_new_tokens} new tokens each)...")
         correct = np.array(evaluate_accuracy(model, tokenizer, eval_examples, config, device))   # (K,) bool
         test_correct = correct[:len(test_examples)]
-        val_correct = correct[len(test_examples):len(test_examples) + len(val_examples)]
-        train_correct = correct[len(test_examples) + len(val_examples):]
+        val_correct = correct[len(test_examples):len(test_examples) + len(eval_val_examples)]
+        train_correct = correct[len(test_examples) + len(eval_val_examples):]
         results = {"test_acc": float(test_correct.mean())}
         for group_by in ("level", "subject"):
             groups = {}
             for was_correct, example in zip(test_correct, test_examples):
                 groups.setdefault(data.bucket_key(example, group_by), []).append(was_correct)
             results[f"test_acc_by_{group_by}"] = {name: float(np.mean(values)) for name, values in sorted(groups.items())}
-        results["val_acc"] = float(val_correct.mean())
-        results["val_acc_by_bucket"] = per_task_accuracy(val_correct, val_task_ids)
+        if len(val_correct):
+            results["val_acc"] = float(val_correct.mean())
+            results["val_acc_by_bucket"] = per_task_accuracy(val_correct, val_task_ids)
         if len(train_correct):
             results["train_acc"] = float(train_correct.mean())
             results["train_acc_by_bucket"] = per_task_accuracy(train_correct, train_acc_task_ids)
         log("eval", **counters(), **results)
-        print(f"[eval] step {step} test_acc={results['test_acc']:.4f} val_acc={results['val_acc']:.4f} "
+        print(f"[eval] step {step} test_acc={results['test_acc']:.4f} val_acc={results.get('val_acc', float('nan')):.4f} "
               f"train_acc={results.get('train_acc', float('nan')):.4f} by_level={results['test_acc_by_level']} "
               f"({time.time() - start_time:.0f}s)")
 

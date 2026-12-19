@@ -22,5 +22,6 @@
   "test_size": 500,
   "save_model": true,
   "save_dir": "$SCRATCH/pgm-tscl/models",
-  "seed": 0
+  "seed": 0,
+  "eval_val": false
 }
