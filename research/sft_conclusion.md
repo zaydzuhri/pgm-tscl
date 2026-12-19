@@ -173,6 +173,6 @@ score make no measurable difference. Larger batches (with the same number of ste
 ordinary SFT and TSCL by about the same amount. Means are computed from the unrounded accuracies.
 
 Figure: `research/figures/sft_ablations.png` (`uv run research/plots.py sft_ablations --out research/figures/sft_ablations.png`),
-MATH-500 accuracy every 200 steps for the four ablations. Every run, ordinary SFT included, peaks early
+MATH-500 accuracy every 200 steps from step 0 (the base model, 27.2%) for the four ablations. Every run, ordinary SFT included, peaks early
 (step 200), drops by 3 to 5 points while the learning rate warms up to its peak at step 600, and then recovers.
 No TSCL variant is consistently above ordinary SFT at any point of training.

@@ -64,7 +64,7 @@ def plot_grpo(configs, out, start_accuracy, eval_path):
         points = efficiency.mean_curve(by_seed, start_accuracy)            # (S + 1, 2) tokens, accuracy
         tokens, accuracy = points[:, 0] / 1e6, points[:, 1]
         label = f"{LABELS.get(config, config)} ({len(by_seed)} seed{'s' if len(by_seed) > 1 else ''})"
-        axis.plot(tokens[1:], accuracy[1:], color=SERIES[slot], linewidth=2, marker="o", markersize=5,
+        axis.plot(tokens, accuracy, color=SERIES[slot], linewidth=2, marker="o", markersize=5,
                   markeredgecolor="white", markeredgewidth=1.5, label=label)
     axis.set_xlabel("tokens processed (millions)", color=SECONDARY_INK, fontsize=10)
     axis.set_ylabel("MATH test accuracy (%)", color=SECONDARY_INK, fontsize=10)
@@ -195,8 +195,6 @@ def draw_curve(axis, key, label, color, eval_path, linestyle="-"):
     else:
         seeds = f"{len(finished)} of {planned} seeds done"
     final = f", final {np.mean(finished):.1f}" if finished else ""
-    trained = steps > 0                     # step 0 (the base model, 27.2%) would flatten the rest of the curve
-    steps, mean, error = steps[trained], mean[trained], error[trained]
     axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.12, linewidth=0)
     axis.plot(steps, mean, color=color, linewidth=2, linestyle=linestyle, label=f"{label} ({seeds}{final})")
 
@@ -228,14 +226,14 @@ def plot_sft_ablations(out, eval_path):
     axis.set_title("Batch size (3,000 steps each, so larger batches see more data)", color=PRIMARY_INK, fontsize=11)
     for axis in axes.flat:
         axis.set_xlim(0, 3000)
-        axis.set_ylim(33, 46)
+        axis.set_ylim(25, 47)
         axis.legend(frameon=False, fontsize=8.5, labelcolor=PRIMARY_INK, loc="lower right")
     for axis in axes[1]:
         axis.set_xlabel("training step (batch of 32 examples unless noted)", color=SECONDARY_INK, fontsize=10)
     for axis in axes[:, 0]:
         axis.set_ylabel("MATH-500 accuracy (%)", color=SECONDARY_INK, fontsize=10)
-    figure.text(0.5, 0.005, "Lines: MATH-500 accuracy every 200 steps, mean over seeds; bands: standard error over seeds. "
-                "The base model scores 27.2% before training.\n\"final\" is the accuracy on the full MATH test set "
+    figure.text(0.5, 0.005, "Lines: MATH-500 accuracy every 200 steps from step 0 (the base model, 27.2%), mean over seeds; "
+                "bands: standard error over seeds.\n\"final\" is the accuracy on the full MATH test set "
                 "(5,000 problems) after 3,000 steps, mean over the finished seeds.",
                 ha="center", va="bottom", color=SECONDARY_INK, fontsize=9)
     figure.tight_layout(rect=(0, 0.04, 1, 1))
