@@ -131,9 +131,17 @@ def moving_average(values, window):
     return (cumulative[1:] - cumulative[starts]) / counts.reshape(-1, *([1] * (values.ndim - 1)))
 
 
-def figure_reproduction_distribution(width, height, run="reproduction/runs/sampling_s0", window=150, max_round=7500):
+# One distinct hue per addition task (1 to 9 digits), an alternative to the teal ramp: the 8 categorical slots plus a
+# dark navy, ordered so that neighbouring tasks in the stack differ clearly, also for colour-blind readers (smallest
+# adjacent OKLab distance x100: 28 for normal vision, 12.6 under protanopia, deuteranopia or tritanopia).
+TASK_COLORS = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#f2a600", "#008a17", "#ee7fac", "#1d3557", "#ec4647"]
+
+
+def figure_reproduction_distribution(width, height, run="reproduction/runs/sampling_s0", window=150, max_round=7500,
+                                     colors=TEAL_RAMP, name="reproduction_distribution"):
     """The paper's Figure 4: the teacher's distribution over tasks (top) and per-task validation accuracy.
-    The Sampling teacher's seed 0 looks closest to the paper's figure; its first 7,500 rounds are shown."""
+    The Sampling teacher's seed 0 looks closest to the paper's figure; its first 7,500 rounds are shown.
+    colors: one per task; with the teal ramp the key labels only its ends, otherwise every swatch."""
     rounds = [record for record in read_log(run) if record["type"] == "round" and record["round"] <= max_round]
     steps = np.array([record["round"] for record in rounds])
     probs = moving_average(np.array([record["probs"] for record in rounds]), window)       # (T, 9)
@@ -142,26 +150,32 @@ def figure_reproduction_distribution(width, height, run="reproduction/runs/sampl
                                          gridspec_kw={"height_ratios": [1.15, 1]})
     for axis in (top, bottom):
         style(axis)
-    top.stackplot(steps, probs.T, colors=TEAL_RAMP, linewidth=0, rasterized=True)   # dense: keep the SVG small
+    top.stackplot(steps, probs.T, colors=colors, linewidth=0, rasterized=True)   # dense: keep the SVG small
     top.set_ylim(0, 1)
     top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
     top.set_ylabel("share of\neach task", color=SECONDARY_INK)
     top.grid(False)
     for task in range(9):
-        bottom.plot(steps, scores[:, task], color=TEAL_RAMP[task], linewidth=1.6, rasterized=True)
+        bottom.plot(steps, scores[:, task], color=colors[task], linewidth=1.6, rasterized=True)
     bottom.set_ylim(0, 1.02)
     bottom.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
     bottom.set_ylabel("validation\naccuracy", color=SECONDARY_INK)
     bottom.set_xlabel("teacher round (40,960 training problems each)", color=SECONDARY_INK)
     bottom.set_xlim(0, steps[-1])
-    # colour key: one row of swatches, light = 1 digit, dark = 9 digits
+    # colour key: a column of swatches, 1 digit at the bottom (like the stack) and 9 digits at the top
     for task in range(9):
-        top.add_patch(matplotlib.patches.Rectangle((1.012, 0.06 + task * 0.1), 0.03, 0.085, color=TEAL_RAMP[task],
+        top.add_patch(matplotlib.patches.Rectangle((1.012, 0.06 + task * 0.1), 0.03, 0.085, color=colors[task],
                                                    transform=top.transAxes, clip_on=False))
-    top.text(1.05, 0.105, "1 digit", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
-    top.text(1.05, 0.905, "9 digits", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
+    if colors is TEAL_RAMP:
+        top.text(1.05, 0.105, "1 digit", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
+        top.text(1.05, 0.905, "9 digits", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
+    else:
+        for task in range(9):
+            top.text(1.05, 0.105 + task * 0.1, f"{task + 1}", transform=top.transAxes, fontsize=12, va="center",
+                     color=PRIMARY_INK)
+        top.text(1.012, 1.02, "digits", transform=top.transAxes, fontsize=12, va="bottom", color=SECONDARY_INK)
     figure.tight_layout(pad=0.3, h_pad=0.4)
-    return finish(figure, "reproduction_distribution")
+    return finish(figure, name)
 
 
 # ----------------------------------------------------------------------------- LLM SFT

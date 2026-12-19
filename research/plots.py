@@ -4,6 +4,7 @@
       short_problems_base --out research/figures/grpo_tokens.png
   uv run research/plots.py noisy --out research/figures/sft_noisy.png
   uv run research/plots.py sft_ablations --out research/figures/sft_ablations.png
+  uv run research/plots.py sft_ablation_losses --out research/figures/sft_ablation_losses.png
 
 grpo:  MATH test accuracy against tokens processed (prompts and answers), mean over seeds, one line per config.
 noisy: MATH test accuracy of SFT with a bucket of corrupted examples, one bar per method (mean over seeds, with
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 from collections import defaultdict
 
 import matplotlib
@@ -242,9 +244,97 @@ def plot_sft_ablations(out, eval_path):
     print("wrote", out)
 
 
+def loss_curve(runs, kind, smooth=21):
+    """Mean and standard error over finished runs (logged up to step 3,000) of the train or validation loss.
+    kind "train": the mean token loss of the batch, logged every 10 steps, smoothed per run with a centred moving
+    average over `smooth` logged points (21 points = 200 steps; shorter at the ends, so the curve still starts at
+    step 10).
+    kind "val": the mean token loss on one reference solution of every held-out problem, logged every 50 steps
+    from step 0. Returns steps (S,), mean (S,), standard error (S,) and the number of runs used."""
+    curves = []
+    for run in runs:
+        path = os.path.join(run, "log.jsonl")
+        if not os.path.exists(path):
+            continue
+        records = [record for record in map(json.loads, open(path)) if record["type"] == kind]
+        if not records or records[-1]["step"] < 3000:      # unfinished run: left out
+            continue
+        steps = np.array([record["step"] for record in records])
+        values = np.array([record["loss"] for record in records])
+        if kind == "train" and smooth > 1:
+            half = smooth // 2
+            values = np.array([values[max(0, index - half):index + half + 1].mean() for index in range(len(values))])
+        curves.append((steps, values))
+    common = sorted(set.intersection(*[set(steps.tolist()) for steps, _ in curves]))
+    stacked = np.array([[values[list(steps).index(step)] for step in common] for steps, values in curves])  # (runs, S)
+    error = stacked.std(axis=0, ddof=1) / np.sqrt(len(curves)) if len(curves) > 1 else np.zeros(len(common))
+    return np.array(common), stacked.mean(axis=0), error, len(curves)
+
+
+def plot_sft_ablation_losses(out):
+    """The SFT ablations of the poster's section 4, with the train loss (left) and the validation loss (right) in
+    place of MATH-500 accuracy. One row per ablation, ordinary SFT as the reference in each."""
+    tscl = SERIES[1]
+    rows = [
+        ("How often the teacher acts", [
+            ("sft", "ordinary SFT", BASELINE_INK, "-"), ("every10", "TSCL, every 10 steps", SERIES[0], "-"),
+            ("every50", "TSCL, every 50 steps", tscl, "-"), ("every100", "TSCL, every 100 steps", SERIES[2], "-"),
+            ("every200", "TSCL, every 200 steps", SERIES[3], "-")]),
+        ("Batch size (3,000 steps each, so larger batches see more data)", [
+            ("sft", "SFT, batch 32", SERIES[0], "-"), ("every50", "TSCL, batch 32", SERIES[0], "--"),
+            ("sft_bs64", "SFT, batch 64", SERIES[2], "-"), ("tscl_bs64", "TSCL, batch 64", SERIES[2], "--"),
+            ("sft_bs128", "SFT, batch 128", SERIES[6], "-"), ("tscl_bs128", "TSCL, batch 128", SERIES[6], "--")]),
+        ("Tasks: 5 levels or 7 subjects", [
+            ("sft", "ordinary SFT", BASELINE_INK, "-"), ("every50", "TSCL, 5 levels", tscl, "-"),
+            ("subject", "TSCL, 7 subjects (other validation set, see note)", SERIES[6], "-")]),
+        ("Teacher's score", [
+            ("sft", "ordinary SFT", BASELINE_INK, "-"), ("every50", "TSCL, validation accuracy", tscl, "-"),
+            ("accuracy_and_loss", "TSCL, validation accuracy + loss", SERIES[6], "-")]),
+    ]
+    figure, axes = plt.subplots(len(rows), 2, figsize=(14, 4.1 * len(rows)), dpi=200)
+    for (title, curves), row_axes in zip(rows, axes):
+        for axis, kind in zip(row_axes, ["train", "val"]):
+            style(axis)
+            for key, label, color, linestyle in curves:
+                runs = SFT_RUNS[key][:1] if key == "every10" else SFT_RUNS[key]    # every 10 steps: seeds 1-2 cancelled
+                steps, mean, error, count = loss_curve(runs, kind)
+                note = "" if count == 3 else f" ({count} seed{'s' if count > 1 else ''})"
+                axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.15, linewidth=0)
+                axis.plot(steps, mean, color=color, linestyle=linestyle, linewidth=1.6 if kind == "train" else 2,
+                          label=label + note)
+            axis.set_xlim(0, 3000)
+            axis.set_title(f"{title}: {'train' if kind == 'train' else 'validation'} loss", color=PRIMARY_INK,
+                           fontsize=11.5, loc="left")
+            axis.set_ylabel("mean token loss", color=SECONDARY_INK, fontsize=10)
+            legend = axis.legend(frameon=True, fontsize=9, labelcolor=PRIMARY_INK, loc="upper right",
+                                 framealpha=0.85, facecolor="white", edgecolor="none")
+            legend.set_zorder(5)
+    for axis in axes[-1]:
+        axis.set_xlabel("training step", color=SECONDARY_INK, fontsize=10)
+    notes = [
+        "Lines: mean over seeds (3 unless the legend says otherwise; unfinished runs are left out). Bands: standard "
+        "error over seeds. TSCL is Online with a Boltzmann policy and a new mix every 50 steps unless noted; lr 1e-5; "
+        "batch 32 unless noted.",
+        "Train loss: mean token loss of each step's batch, logged every 10 steps (first at step 10), smoothed over "
+        "200 steps. It is measured on each run's own batches, so it also depends on the mix of levels the teacher "
+        "chooses.",
+        "Validation loss: mean token loss on one reference solution of each held-out problem, every 50 steps from "
+        "step 0 (the base model). The held-out problems are 32 per level (160 problems). The 7-subject run holds out "
+        "32 per subject instead (224 other problems), so its validation loss is measured on a different set and is "
+        "not comparable with the others. It is higher mainly because of Number Theory (1.36 at step 0) and "
+        "Intermediate Algebra (1.16).",
+    ]
+    figure.text(0.01, 0.004, "\n".join(textwrap.fill(note, 185) for note in notes), ha="left", va="bottom",
+                color=SECONDARY_INK, fontsize=9.5, linespacing=1.35)
+    figure.tight_layout(rect=(0, 0.072, 1, 1), h_pad=1.6)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    figure.savefig(out, facecolor="white")
+    print("wrote", out)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("figure", choices=["grpo", "noisy", "no_gradient", "sft_ablations"])
+    parser.add_argument("figure", choices=["grpo", "noisy", "no_gradient", "sft_ablations", "sft_ablation_losses"])
     parser.add_argument("--configs", nargs="+", default=["proportional_base", "problem_kalman_base",
                                                          "problem_kalman_cost_base", "short_problems_base"])
     parser.add_argument("--out", required=True)
@@ -256,6 +346,8 @@ def main():
         plot_no_gradient(args.configs, args.out)
     elif args.figure == "sft_ablations":
         plot_sft_ablations(args.out, "results/pgm_eval.jsonl")
+    elif args.figure == "sft_ablation_losses":
+        plot_sft_ablation_losses(args.out)
     else:
         plot_noisy(args.out, "results/pgm_eval.jsonl", ["sft_proportional_s0", "sft_proportional_s1"])
 
