@@ -59,6 +59,7 @@ def math_as_text(latex):
     """A plain string about as wide as the rendered inline math."""
     latex = re.sub(r"\\(mid)", "|", latex)
     latex = re.sub(r"\\leftarrow", " <- ", latex)
+    latex = re.sub(r"\\sum_k", "Σk ", latex)
     latex = re.sub(r"\\(alpha|tau|propto|exp|left|right|,)", lambda match: {"exp": "exp"}.get(match.group(1), "a"),
                    latex)
     latex = re.sub(r"[_^{}\\]", "", latex)
@@ -345,24 +346,24 @@ def build(figures):
     # ------------------------------------------------------------------ 1. TSCL as a POMDP (column 1)
     column = Column(poster, COLUMN_X[0], COLUMN_WIDTHS[0])
     column.section("1", "TSCL as a POMDP")
-    column.paragraph("A teacher picks the mix of tasks the student trains on, so that it learns faster than with a "
-                     "fixed or random order (Matiisen et al., 2017).", after=10)
+    column.paragraph("A teacher picks which tasks the student trains on, to make it learn faster (Matiisen et al., "
+                     "2017).", after=10)
     column.space(graphical_model(poster, column.x, column.y, column.width), after=12)
     column.table([
-        ("Hidden state", "student weights \\(s_t\\)"),
+        ("Hidden state", "student's weights and optimizer state \\(s_t\\)"),
         ("Action", "mix of tasks \\(a_t\\) for round \\(t\\)"),
         ("Observation", "validation score per task \\(o_t(k)\\)"),
-        ("Reward", "\\(r_t(k) = o_t(k) - o_{t-1}(k)\\)"),
+        ("Reward", "\\(r_t = \\sum_k r_t(k)\\), with \\(r_t(k) = o_t(k) - o_{t-1}(k)\\)"),
     ], key_width=170, size=26)
     column.bullets([
         "Without actions, this is an HMM. An ideal teacher filters a belief \\(p(s_t \\mid o_{1:t}, a_{1:t-1})\\), "
         "as in the forward algorithm.",
-        "TSCL keeps no belief. It simplifies the POMDP to a bandit with one arm per task.",
+        "TSCL keeps no belief. It uses simple rules from non-stationary bandits, with one arm per task.",
     ])
     column.heading("TSCL round \\(t\\)", size=CARD_TITLE, after=4)
     column.bullets([
         "train on batches whose tasks are drawn from \\(a_t\\),",
-        "measure the score \\(o_t(k)\\) and the learning progress \\(r_t(k)\\) of every task \\(k\\),",
+        "measure \\(o_t(k)\\) and \\(r_t(k)\\) for every task \\(k\\),",
         "update every \\(Q(k)\\) and choose \\(a_{t+1}\\) from \\(|Q|\\).",
     ], size=26, after=14)
     column.heading("Teacher variants", size=CARD_TITLE, after=4)
@@ -376,9 +377,10 @@ def build(figures):
                      after=20)
 
     def assumptions(inner):
-        inner.paragraph("<b>Hidden assumptions:</b> reliable scores, tasks that are learned separately, and a "
-                        "student that starts from zero. They hold for LSTM addition. <b>Do they hold for an LLM "
-                        "fine-tuned on math?</b>", size=26, after=0)
+        inner.paragraph("<b>Hidden assumptions.</b> TSCL's rules only work if (a) the scores are reliable (low "
+                        "noise), (b) training on a task helps mostly that task, and (c) the student starts from "
+                        "zero. All three hold in the paper (LSTM, addition). <b>Do they still hold when the student "
+                        "is an LLM fine-tuned on math?</b>", size=26, after=0)
     column.panel(HIGHLIGHT, assumptions, bar=HIGHLIGHT_BAR, pad=18, after=0)
     columns.append(column)
 
@@ -395,20 +397,20 @@ def build(figures):
     column.heading("Task mix and accuracy per task (Sampling teacher on \\(r\\) instead of \\(|r|\\), seed 0)",
                    after=2)
     column.figure("reproduction_distribution", figures, after=8)
-    column.paragraph("All TSCL teachers solve the task in 4,900 to 7,700 rounds on average, close to the paper. "
-                     "Uniform sampling and the manual curriculum do not. The teacher moves from short to long "
-                     "numbers.", after=30)
+    column.paragraph("The TSCL teachers (2 or 3 seeds each) need 4,900 to 7,700 rounds on average, close to the "
+                     "paper. Uniform sampling fails, as in the paper, and our manual curriculum fails too (paper: "
+                     "~14,700).", after=30)
 
     # ------------------------------------------------------------------ 3. LLM SFT (columns 2 and 3)
     column.section("3", "TSCL for LLM SFT on MATH")
     column.bullets([
         "Tasks \\(k\\): the 5 MATH levels. Round: 50 steps. Score: accuracy on 32 held-out problems per level.",
-        "Teachers: the variants of Section 1. Baseline: ordinary SFT, the same data in random order.",
+        "Teachers: the variants of Section 1. Baseline: ordinary SFT, the same data pool sampled at random.",
     ], after=14)
     column.heading("Setup", size=27, after=4)
     column.table([
         ("Model", "Qwen3-0.6B-Base, plain prompt"),
-        ("Data", "DART-Math pool: 1.6M correct solutions for the 7,500 MATH training problems (about 210 "
+        ("Data", "DART-Math pool: 1.6M correct solutions for the 7,500 MATH training problems (about 200 "
                  "each)"),
         ("SFT", "3,000 steps × 32 examples, AdamW, cosine schedule. Teachers: "
                 "<span style=\"white-space:nowrap\">lr 2e-5</span>, "
@@ -421,8 +423,9 @@ def build(figures):
     column = Column(poster, COLUMN_X[2], COLUMN_WIDTHS[2], color=SECTION_COLORS["3"][0])
     column.heading("MATH-500 accuracy of every TSCL teacher (1 seed each)", after=4)
     column.figure("teacher_comparison", figures, after=4)
-    column.paragraph("In brackets: full MATH test accuracy at the end. No teacher is clearly better than ordinary "
-                     "SFT.", size=SMALL, color=SECONDARY)
+    column.paragraph("Dots: full MATH test at step 3,000 (base model: 26.2%). Gray band: ordinary SFT ± one "
+                     "standard error of the test. No teacher is clearly better than ordinary SFT.", size=SMALL,
+                     color=SECONDARY)
     column.heading("What the Window (Boltzmann) teacher chooses and sees", after=4)
     column.figure("teacher_view", figures, after=4)
     column.paragraph("About half of the data goes to level 3 for 1,000 steps, then the mix is almost even. After "
@@ -438,34 +441,39 @@ def build(figures):
     color = SECTION_COLORS["4"][0]
     column = Column(poster, COLUMN_X[3], COLUMN_WIDTHS[3], color=color)
     column.section("4", "Why TSCL does not help")
-    column.paragraph("Plots: MATH-500 accuracy over 3,000 training steps, mean of 3 seeds with a standard-error "
-                     "band. In brackets: full MATH test at the end.", size=SMALL, color=SECONDARY, after=14)
+    column.paragraph("TSCL: Online, Boltzmann, every 50 steps. Plots: MATH-500 over 3,000 steps, mean of 3 seeds "
+                     "± standard error.", size=SMALL, color=SECONDARY, after=14)
     for title, argument, plot_names in [
         ("4.1  The student does not start from zero",
-         "94% of the SFT gain comes in the first 200 steps (dashed line), on every level at once. "
-         "Fixed mixes of levels end within 0.4 points, except one with only easy levels.",
+         "94% of the SFT gain comes by step 200 (dashed line), on every level at once. Fixed level mixes "
+         "(1,000 steps) end within 0.4 points, except one with only easy levels.",
          ["levels_sft"]),
         ("4.2  The original teacher saw more data",
-         "Per round, the LSTM teacher had 40,960 problems and ~455 per task to score. Ours has 1,600 and 32. "
-         "Acting less often or larger batches do not help (every 10 steps: 1 seed; batch 128: 2 of 3 seeds).",
+         "Per round, the LSTM teacher trained on 40,960 problems and scored ~455 per task. Ours: 1,600 and 32. "
+         "Acting less often or larger batches do not help.",
          ["ablation_frequency", "ablation_batch"]),
         ("4.3  Levels are not separate tasks",
-         "In addition, k digits need k−1 digits first. MATH levels share most skills, and the 7 subjects as "
-         "tasks do not help either.", ["ablation_buckets"]),
+         "In addition, longer numbers build on shorter ones. MATH levels share most skills, and the 7 subjects "
+         "as tasks do not help either.", ["ablation_buckets"]),
         ("4.4  Accuracy is a noisy signal",
-         "On 32 problems, accuracy moves ±6.2 points between rounds, against a real gain of ~0.15 points per "
-         "round. Adding the validation loss to the score does not help.", ["ablation_score"]),
+         "After step 200, a level's score on 32 problems moves by 6.3 points per round (standard deviation) "
+         "around a trend of +0.1. Adding the validation loss does not help.",
+         ["ablation_score"]),
     ]:
         column.heading(title, size=28, after=2)
         column.paragraph(argument, size=25, after=4)
         for name in plot_names:
-            column.figure(name, figures, after=4 if name != plot_names[-1] else 18)
+            column.figure(name, figures, after=4 if name != plot_names[-1] else 14)
 
     def conclusion(inner):
-        inner.paragraph("<b>Conclusion.</b> TSCL's assumptions hold for LSTM addition but not for LLM SFT on MATH. "
-                        "No teacher or ablation clearly beats ordinary SFT.", size=25, color="#ffffff", after=0)
+        inner.paragraph("<b>Conclusion.</b> TSCL works as published for LSTM addition. On MATH, it ends close to "
+                        "ordinary SFT but does not beat it, because (a) scores on 32 problems are mostly noise, (b) "
+                        "levels share skills, and (c) the student gains most in its first 200 steps. TSCL may still "
+                        "help when tasks build on each other and scores are less noisy.", size=25,
+                        color="#ffffff", after=0)
     column.panel(DEEP_PURPLE, conclusion, pad=16, after=8)
-    column.paragraph("Matiisen et al. (2017) Teacher-Student Curriculum Learning · Hendrycks et al. (2021) MATH · "
+    column.paragraph("Matiisen et al. (2017) Teacher-Student Curriculum Learning · Zaremba &amp; Sutskever (2014) "
+                     "Learning to Execute · Hendrycks et al. (2021) MATH · Lightman et al. (2023) MATH-500 · "
                      "Tong et al. (2024) DART-Math · Qwen Team (2025) Qwen3", size=17, color=SECONDARY, after=0)
     columns.append(column)
 

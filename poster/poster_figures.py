@@ -62,15 +62,16 @@ def read_log(run):
 
 
 # ----------------------------------------------------------------------------- reproduction (LSTM addition)
-REPRODUCTION_TEACHERS = [   # config, label, rounds read off the paper's Figure 3 (None: not given)
+REPRODUCTION_TEACHERS = [   # config, label, rounds read off the paper's Figure 3 (None: not solved in 20,000)
     ("online_greedy_abs", "Online, ε-greedy", 5700),
     ("online_boltzmann_abs", "Online, Boltzmann", 6300),
     ("window_greedy_abs", "Window, ε-greedy", 7000),
     ("window_boltzmann_abs", "Window, Boltzmann", 7100),
     ("sampling_abs", "Sampling", 6500),
-    ("combined", "Manual curriculum", None),
+    ("combined", "Manual curriculum", 14700),
     ("uniform", "Uniform sampling", None),
 ]
+BASELINE_CONFIGS = {"combined", "uniform"}
 
 
 def reproduction_solved(config):
@@ -91,8 +92,7 @@ def figure_reproduction_rounds(width, height):
     for row, (config, label, paper) in enumerate(REPRODUCTION_TEACHERS):
         values = reproduction_solved(config)
         solved = [value for value in values if value is not None]
-        is_teacher = paper is not None
-        color = TEAL if is_teacher else BASELINE_INK
+        color = BASELINE_INK if config in BASELINE_CONFIGS else TEAL
         if solved:
             axis.barh(row, np.mean(solved), height=0.62, color=color, alpha=0.85, linewidth=0)
             axis.scatter(solved, np.full(len(solved), row), s=26, color="white", edgecolors=PRIMARY_INK,
@@ -102,8 +102,10 @@ def figure_reproduction_rounds(width, height):
                       color=PRIMARY_INK, fontsize=13)
         else:
             axis.barh(row, cap, height=0.62, color="#e3e3e3", linewidth=0)
-            axis.text(cap - 300, row, f"not solved in {cap:,} rounds", va="center", ha="right",
-                      color=SECONDARY_INK, fontsize=13)
+            note = f"not solved in {cap:,} rounds ({len(values)} seed{'s' if len(values) > 1 else ''})"
+            if paper is None:
+                note += ", as in the paper"
+            axis.text(300, row, note, va="center", ha="left", color=SECONDARY_INK, fontsize=13)
         if paper:
             axis.plot([paper, paper], [row - 0.36, row + 0.36], color=PRIMARY_INK, linewidth=2.2, zorder=4)
     axis.set_yticks(range(len(REPRODUCTION_TEACHERS)), [label for _, label, _ in REPRODUCTION_TEACHERS],
@@ -194,21 +196,41 @@ def figure_teacher_comparison(width, height):
     """MATH-500 accuracy during training for every teacher, full width; the legend (above the plot) gives each
     run's final full-MATH-test accuracy."""
     final = final_accuracy()
-    figure, axis = plt.subplots(figsize=(width, height))
+    figure, (axis, strip) = plt.subplots(2, 1, figsize=(width, height), gridspec_kw={"height_ratios": [5, 0.8]})
     style(axis)
     for run, label, color in TEACHER_RUNS:
         steps, accuracy = test_curve(run)
         is_baseline = label == "ordinary SFT"
         axis.plot(steps, accuracy, color=color, linewidth=2.8 if is_baseline else 2.1, zorder=3 if is_baseline else 2,
-                  label=f"{label} ({final[os.path.basename(run)]:.1f})")
+                  label=label)
     axis.set_xlim(0, 3000)
     axis.set_ylim(25, 45)
     axis.set_yticks([25, 30, 35, 40, 45])
     axis.set_xlabel("training step", color=SECONDARY_INK)
     axis.set_ylabel("MATH-500 accuracy (%)", color=SECONDARY_INK)
     axis.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0, 1, 0.1), mode="expand", ncol=3,
-                labelcolor=PRIMARY_INK, handlelength=1.2, handletextpad=0.5, fontsize=13.5, borderaxespad=0.2)
-    figure.tight_layout(pad=0.3)
+                labelcolor=PRIMARY_INK, handlelength=1.2, handletextpad=0.5, fontsize=14, borderaxespad=0.2)
+    # the strip: one dot per run at its full-MATH-test accuracy; runs with the same value are stacked
+    style(strip)
+    strip.grid(False, axis="y")
+    strip.spines["left"].set_visible(False)
+    strip.set_yticks([])
+    sft = final[os.path.basename(TEACHER_RUNS[0][0])]
+    error = 100 * np.sqrt(sft / 100 * (1 - sft / 100) / 5000)       # one standard error of the 5,000-problem test
+    strip.axvspan(sft - error, sft + error, color=BASELINE_INK, alpha=0.12, linewidth=0)
+    values = [round(final[os.path.basename(run)], 1) for run, _, _ in TEACHER_RUNS]
+    for value in sorted(set(values)):
+        rows = [index for index, other in enumerate(values) if other == value]
+        for position, index in enumerate(rows):                       # equal values: dots side by side
+            shift = 0.075 * (position - (len(rows) - 1) / 2)
+            strip.scatter([value + shift], [0], s=110, color=TEACHER_RUNS[index][2], edgecolors="white",
+                          linewidths=1.4, zorder=3)
+        strip.text(value, 0.62, f"{value:.1f}", va="center", ha="center", color=PRIMARY_INK, fontsize=13.5)
+    strip.set_ylim(-0.45, 1.0)
+    strip.set_xlim(38.5, 42)
+    strip.set_xticks([39, 40, 41, 42])
+    strip.set_xlabel("full MATH test accuracy at step 3,000 (%)", color=SECONDARY_INK)
+    figure.tight_layout(pad=0.3, h_pad=0.4)
     return finish(figure, "teacher_comparison")
 
 
@@ -265,7 +287,7 @@ def compact_figure(width, height):
     """One plot with a fixed plot area (the same in every section-4 figure, so they line up) and room on the
     right for the legend."""
     figure = plt.figure(figsize=(width, height))
-    left, bottom, plot_width, top = 0.62, 0.3, 2.95, 0.1                     # inches
+    left, bottom, plot_width, top = 0.62, 0.3, 2.78, 0.1                     # inches
     axis = figure.add_axes([left / width, bottom / height, plot_width / width, (height - bottom - top) / height])
     return figure, axis
 
@@ -280,8 +302,10 @@ def compact_axis(axis, ylim=(25, 46)):
 
 def side_legend(axis, title=None):
     legend = axis.legend(frameon=False, loc="center left", bbox_to_anchor=(1.03, 0.5), labelcolor=PRIMARY_INK,
-                handlelength=1.3, handletextpad=0.5, labelspacing=0.3, fontsize=13, title=title, title_fontsize=13,
+                handlelength=1.2, handletextpad=0.45, labelspacing=0.3, fontsize=12.5, title=title, title_fontsize=12.5,
                 alignment="left", borderaxespad=0)
+    if title:
+        legend.get_title().set_color(SECONDARY_INK)
     figure = axis.figure
     right = legend.get_window_extent(figure.canvas.get_renderer()).x1 / figure.dpi      # inches
     if right > figure.get_figwidth() - 0.02:
@@ -298,11 +322,13 @@ def figure_ablation_curves(width, height, name, curves):
     for label, runs, color, linestyle in curves:
         steps, mean, error = mean_curve(runs)
         finished = [final[os.path.basename(run)] for run in runs if os.path.basename(run) in final]
-        note = f"{np.mean(finished):.1f}" if finished else "running"   # seed counts are given in the poster text
+        note = f"{np.mean(finished):.1f}%" if finished else "running"
+        if 0 < len(finished) < 3:                                          # the poster says "mean of 3 seeds"
+            note += f" ({len(finished)} seed{'s' if len(finished) > 1 else ''})"
         axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.13, linewidth=0)
-        axis.plot(steps, mean, color=color, linewidth=2.2, linestyle=linestyle, label=f"{label} ({note})")
+        axis.plot(steps, mean, color=color, linewidth=2.2, linestyle=linestyle, label=f"{label}: {note}")
     axis.set_ylabel("MATH-500 (%)", color=SECONDARY_INK, fontsize=13)
-    side_legend(axis)
+    side_legend(axis, title="full MATH test at the end")
     return finish(figure, name)
 
 
@@ -375,15 +401,15 @@ ABLATIONS = {
 # Sizes in inches: 8.7 in wide for the poster's wide middle columns, 6.5 in for the outer ones.
 FIGURE_SIZES = {
     "reproduction_rounds": (8.7, 2.75),
-    "reproduction_distribution": (8.7, 5.3),
-    "teacher_comparison": (8.7, 5.8),
+    "reproduction_distribution": (8.7, 5.5),
+    "teacher_comparison": (8.7, 6.3),
     "teacher_view": (8.7, 5.9),
-    "algebra": (8.7, 3.9),
-    "levels_sft": (6.5, 1.85),
-    "ablation_frequency": (6.5, 1.85),
-    "ablation_batch": (6.5, 2.0),
-    "ablation_buckets": (6.5, 1.8),
-    "ablation_score": (6.5, 1.8),
+    "algebra": (8.7, 3.6),
+    "levels_sft": (6.5, 1.75),
+    "ablation_frequency": (6.5, 1.75),
+    "ablation_batch": (6.5, 1.9),
+    "ablation_buckets": (6.5, 1.65),
+    "ablation_score": (6.5, 1.65),
 }
 FIGURE_FUNCTIONS = {
     "reproduction_rounds": figure_reproduction_rounds,
