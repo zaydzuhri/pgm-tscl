@@ -404,8 +404,10 @@ def build(figures):
     # ------------------------------------------------------------------ 3. LLM SFT (columns 2 and 3)
     column.section("3", "TSCL for LLM SFT on MATH")
     column.bullets([
-        "Tasks \\(k\\): the 5 MATH levels. Round: 50 steps. Score: accuracy on 32 held-out problems per level.",
-        "Teachers: the variants of Section 1. Baseline: ordinary SFT, the same data pool sampled at random.",
+        "Tasks \\(k\\): the 5 MATH levels. Round: 50 steps.",
+        "Validation set: 32 MATH training problems per level, held out from training (the same split in every "
+        "run). Score \\(o_t(k)\\): accuracy with greedy decoding on the 32 problems of level \\(k\\).",
+        "Teachers: the variants of Section 1. Baseline: ordinary SFT, the same data sampled at random.",
     ], after=14)
     column.heading("Setup", size=27, after=4)
     column.table([
@@ -416,7 +418,7 @@ def build(figures):
                 "<span style=\"white-space:nowrap\">lr 2e-5</span>, "
                 "<span style=\"white-space:nowrap\">1 seed</span>. Ablations: "
                 "<span style=\"white-space:nowrap\">lr 1e-5</span>, 3 seeds."),
-        ("Test", "MATH-500 every 200 steps, and the full MATH test (5,000 problems) after the last step"),
+        ("Test", "MATH-500 every 200 steps, full MATH test (5,000 problems) at the end"),
     ], key_width=95, size=24, after=0)
     columns.append(column)
 

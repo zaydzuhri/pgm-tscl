@@ -401,7 +401,7 @@ ABLATIONS = {
 # Sizes in inches: 8.7 in wide for the poster's wide middle columns, 6.5 in for the outer ones.
 FIGURE_SIZES = {
     "reproduction_rounds": (8.7, 2.75),
-    "reproduction_distribution": (8.7, 5.5),
+    "reproduction_distribution": (8.7, 5.0),
     "teacher_comparison": (8.7, 6.3),
     "teacher_view": (8.7, 5.9),
     "algebra": (8.7, 3.6),
