@@ -135,14 +135,15 @@ def moving_average(values, window):
     return (cumulative[1:] - cumulative[starts]) / counts.reshape(-1, *([1] * (values.ndim - 1)))
 
 
-# One distinct hue per addition task (1 to 9 digits), an alternative to the teal ramp: the 8 categorical slots plus a
-# dark navy, ordered so that neighbouring tasks in the stack differ clearly, also for colour-blind readers (smallest
-# adjacent OKLab distance x100: 28 for normal vision, 12.6 under protanopia, deuteranopia or tritanopia).
-TASK_COLORS = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#f2a600", "#008a17", "#ee7fac", "#1d3557", "#ec4647"]
+# One colour per addition task (1 to 9 digits), from the same poster hues as LEVEL_COLORS (it contains all five of
+# them): light to dark from 1 digit to 9 digits, and neighbouring tasks (in the stack and in time) distinct, also
+# under protanopia, deuteranopia and tritanopia (smallest adjacent OKLab distance x100: 11.4).
+TASK_COLORS = ["#f8d06a", "#9cc6f5", "#f2a600", "#c3a6e6", "#ef7a3c", "#2fb394", "#9b6fd0", "#cf541f", "#174e96"]
+STACK_ALPHA = 0.85   # the stacked areas a little softer than the lines
 
 
 def figure_reproduction_distribution(width, height, run="reproduction/runs/sampling_s0", window=150, max_round=7500,
-                                     colors=TEAL_RAMP, name="reproduction_distribution"):
+                                     colors=TASK_COLORS, name="reproduction_distribution", stack_alpha=STACK_ALPHA):
     """The paper's Figure 4: the teacher's distribution over tasks (top) and per-task validation accuracy.
     The Sampling teacher's seed 0 looks closest to the paper's figure; its first 7,500 rounds are shown.
     colors: one per task; with the teal ramp the key labels only its ends, otherwise every swatch."""
@@ -154,7 +155,8 @@ def figure_reproduction_distribution(width, height, run="reproduction/runs/sampl
                                          gridspec_kw={"height_ratios": [1.15, 1]})
     for axis in (top, bottom):
         style(axis)
-    top.stackplot(steps, probs.T, colors=colors, linewidth=0, rasterized=True)   # dense: keep the SVG small
+    top.stackplot(steps, probs.T, colors=colors, linewidth=0, rasterized=True,   # dense: keep the SVG small
+                  alpha=stack_alpha)
     top.set_ylim(0, 1)
     top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
     top.set_ylabel("share of\neach task", color=SECONDARY_INK)
@@ -169,7 +171,7 @@ def figure_reproduction_distribution(width, height, run="reproduction/runs/sampl
     # colour key: a column of swatches, 1 digit at the bottom (like the stack) and 9 digits at the top
     for task in range(9):
         top.add_patch(matplotlib.patches.Rectangle((1.012, 0.06 + task * 0.1), 0.03, 0.085, color=colors[task],
-                                                   transform=top.transAxes, clip_on=False))
+                                                   alpha=stack_alpha, transform=top.transAxes, clip_on=False))
     if colors is TEAL_RAMP:
         top.text(1.05, 0.105, "1 digit", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
         top.text(1.05, 0.905, "9 digits", transform=top.transAxes, fontsize=12, va="center", color=SECONDARY_INK)
@@ -252,7 +254,8 @@ def figure_teacher_comparison(width, height):
     return finish(figure, "teacher_comparison")
 
 
-def figure_teacher_view(width, height, run=FEATURED_TEACHER, colors=LEVEL_RAMP, name="teacher_view"):
+def figure_teacher_view(width, height, run=FEATURED_TEACHER, colors=LEVEL_COLORS, name="teacher_view",
+                        stack_alpha=0.85):
     """What one teacher chooses (top: its mix of levels, changed every 50 steps) and what it sees (bottom:
     accuracy on 32 validation problems per level). The level key is one row above the plots."""
     records = read_log(run)
@@ -266,7 +269,7 @@ def figure_teacher_view(width, height, run=FEATURED_TEACHER, colors=LEVEL_RAMP, 
     for axis in (top, bottom):
         style(axis)
     top.grid(False)
-    top.stackplot(steps, probs.T, colors=colors, step="post", linewidth=0,
+    top.stackplot(steps, probs.T, colors=colors, step="post", linewidth=0, alpha=stack_alpha,
                   labels=[f"level {level}" for level in range(1, 6)])
     top.set_ylim(0, 1)
     top.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
@@ -359,8 +362,8 @@ def figure_levels_sft(width, height):
     for level in range(1, 6):
         steps, mean, error = mean_curve(plots.SFT_RUNS["sft"],
                                         value=lambda record, level=level: 100 * record["test_acc_by_level"][f"L{level}"])
-        axis.fill_between(steps, mean - error, mean + error, color=LEVEL_RAMP[level - 1], alpha=0.15, linewidth=0)
-        axis.plot(steps, mean, color=LEVEL_RAMP[level - 1], linewidth=2.2, label=f"level {level}")
+        axis.fill_between(steps, mean - error, mean + error, color=LEVEL_COLORS[level - 1], alpha=0.15, linewidth=0)
+        axis.plot(steps, mean, color=LEVEL_COLORS[level - 1], linewidth=2.2, label=f"level {level}")
     axis.axvline(200, color=BASELINE_INK, linewidth=1.1, linestyle=(0, (3, 3)))
     axis.set_ylabel("MATH-500 (%)", color=SECONDARY_INK, fontsize=13)
     side_legend(axis, title="ordinary SFT, 3 seeds")
