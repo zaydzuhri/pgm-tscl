@@ -88,11 +88,11 @@ variances are binomial, p (1 - p) / (validation problems of the task)). Rounds u
 | --- | --- | --- | --- |
 | TSCL Online ε-greedy (abs), for comparison | 4,476 | 5,686 | 4,543 |
 | Kalman, learnability p (1 - p) of the predicted score (`kalman_learnability`) | 5,166 | 8,069 | 5,436 |
-| Kalman, absolute learning progress, the Bayesian version of TSCL Online (`kalman_trend_abs`) | 9,793 | running | 13,477 |
-| Kalman, full transfer matrix, objective = mean accuracy (`kalman_full`) | running | running | running |
+| Kalman, absolute learning progress, the Bayesian version of TSCL Online (`kalman_trend_abs`) | 9,793 | not solved (6 of 9 lengths at round 20,000) | 13,477 |
+| Kalman, full transfer matrix, objective = mean accuracy (`kalman_full`) | not solved (6 of 9 lengths) | not solved (7 of 9) | not solved (6 of 9) |
 
-All Kalman teachers solve the task, which uniform sampling does not do in 20,000 rounds, but none is faster
-than TSCL Online. The learnability teacher is in TSCL's range. Thompson sampling from the posterior explores more
+The learnability teacher solves the task in all 3 seeds, which uniform sampling does not do in 20,000 rounds,
+but it is not faster than TSCL Online. The other two Kalman teachers fail in some or all seeds within 20,000 rounds. The learnability teacher is in TSCL's range. Thompson sampling from the posterior explores more
 than TSCL's ε-greedy rule, which costs rounds here, and the transfer-matrix model has 81 action effects to learn
 before it can rank the tasks.
 
