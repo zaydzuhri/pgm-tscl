@@ -280,7 +280,7 @@ def plot_sft_ablation_losses(out):
             ("sft", "ordinary SFT", BASELINE_INK, "-"), ("every10", "TSCL, every 10 steps", SERIES[0], "-"),
             ("every50", "TSCL, every 50 steps", tscl, "-"), ("every100", "TSCL, every 100 steps", SERIES[2], "-"),
             ("every200", "TSCL, every 200 steps", SERIES[3], "-")]),
-        ("Batch size (3,000 steps each, so larger batches see more data)", [
+        ("Batch size (larger batches see more data in 3,000 steps)", [
             ("sft", "SFT, batch 32", SERIES[0], "-"), ("every50", "TSCL, batch 32", SERIES[0], "--"),
             ("sft_bs64", "SFT, batch 64", SERIES[2], "-"), ("tscl_bs64", "TSCL, batch 64", SERIES[2], "--"),
             ("sft_bs128", "SFT, batch 128", SERIES[6], "-"), ("tscl_bs128", "TSCL, batch 128", SERIES[6], "--")]),
@@ -291,17 +291,37 @@ def plot_sft_ablation_losses(out):
             ("sft", "ordinary SFT", BASELINE_INK, "-"), ("every50", "TSCL, validation accuracy", tscl, "-"),
             ("accuracy_and_loss", "TSCL, validation accuracy + loss", SERIES[6], "-")]),
     ]
+    validation_top = 0.45        # the validation-loss axes stop here, so the small gaps late in training are visible
     figure, axes = plt.subplots(len(rows), 2, figsize=(14, 4.1 * len(rows)), dpi=200)
     for (title, curves), row_axes in zip(rows, axes):
         for axis, kind in zip(row_axes, ["train", "val"]):
             style(axis)
+            lowest, start = np.inf, None
             for key, label, color, linestyle in curves:
                 runs = SFT_RUNS[key][:1] if key == "every10" else SFT_RUNS[key]    # every 10 steps: seeds 1-2 cancelled
                 steps, mean, error, count = loss_curve(runs, kind)
                 note = "" if count == 3 else f" ({count} seed{'s' if count > 1 else ''})"
-                axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.15, linewidth=0)
-                axis.plot(steps, mean, color=color, linestyle=linestyle, linewidth=1.6 if kind == "train" else 2,
-                          label=label + note)
+                target = axis
+                if kind == "val" and key == "subject":
+                    # its own held-out set (32 per subject), on another scale: a small inset with its own axis
+                    target = axis.inset_axes([0.1, 0.1, 0.3, 0.27])   # below the curves, which start high
+                    style(target)
+                    target.tick_params(labelsize=8)
+                    target.set_xlim(0, 3000)
+                    target.set_title("TSCL, 7 subjects, on its own validation set", fontsize=8.5,
+                                     color=PRIMARY_INK, loc="left")
+                    axis.plot([], [], color=color, linewidth=2, label=label.replace(" (other validation set, see note)",
+                                                                                     " (inset)"))
+                elif kind == "val":
+                    lowest = min(lowest, (mean - error).min())
+                    start = mean[0]
+                target.fill_between(steps, mean - error, mean + error, color=color, alpha=0.15, linewidth=0)
+                target.plot(steps, mean, color=color, linestyle=linestyle, linewidth=1.6 if kind == "train" else 2,
+                            label=None if target is not axis else label + note)
+            if kind == "val":
+                axis.set_ylim(np.floor((lowest - 0.002) * 200) / 200, validation_top)
+                axis.text(60, validation_top - 0.0015, f"step 0 (base model): {start:.3f}, above the axis",
+                          fontsize=8.5, color=SECONDARY_INK, va="top", ha="left")
             axis.set_xlim(0, 3000)
             axis.set_title(f"{title}: {'train' if kind == 'train' else 'validation'} loss", color=PRIMARY_INK,
                            fontsize=11.5, loc="left")
@@ -319,14 +339,15 @@ def plot_sft_ablation_losses(out):
         "200 steps. It is measured on each run's own batches, so it also depends on the mix of levels the teacher "
         "chooses.",
         "Validation loss: mean token loss on one reference solution of each held-out problem, every 50 steps from "
-        "step 0 (the base model). The held-out problems are 32 per level (160 problems). The 7-subject run holds out "
-        "32 per subject instead (224 other problems), so its validation loss is measured on a different set and is "
-        "not comparable with the others. It is higher mainly because of Number Theory (1.36 at step 0) and "
-        "Intermediate Algebra (1.16).",
+        "step 0 (the base model). The held-out problems are 32 per level (160 problems). The axes stop at 0.45 so "
+        "that the late differences are visible; the step-0 value is written in each panel. The 7-subject run holds "
+        "out 32 per subject instead (224 other problems), so its validation loss is measured on a different set and "
+        "is not comparable with the others; it is shown in an inset with its own axis. It is higher mainly because "
+        "of Number Theory (1.36 at step 0) and Intermediate Algebra (1.16).",
     ]
     figure.text(0.01, 0.004, "\n".join(textwrap.fill(note, 185) for note in notes), ha="left", va="bottom",
                 color=SECONDARY_INK, fontsize=9.5, linespacing=1.35)
-    figure.tight_layout(rect=(0, 0.072, 1, 1), h_pad=1.6)
+    figure.tight_layout(rect=(0, 0.086, 1, 1), h_pad=1.6)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     figure.savefig(out, facecolor="white")
     print("wrote", out)
