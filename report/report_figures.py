@@ -202,17 +202,16 @@ def box(axis, x, y, width, height, text, face="#f4f4f4", edge=AXIS, fontsize=7.5
 
 # ----------------------------------------------------------------------------- background figures
 def figure_pomdp():
-    """(a) TSCL's POMDP: actions (task mixes) change the hidden student, which emits scores; rewards are score
-    changes. (b) What an ideal teacher keeps (a belief over the student) and what TSCL keeps (a running Q)."""
-    width, height = COLUMN, 2.6
+    """TSCL's POMDP: the teacher's actions (task mixes) change the hidden student, which emits scores; the rewards
+    are the score changes."""
+    width, height = COLUMN, 1.45
     figure = plt.figure(figsize=(width, height))
     axis = figure.add_axes([0, 0, 1, 1])
     axis.set_xlim(0, width)
     axis.set_ylim(0, height)
     axis.axis("off")
-    axis.text(0.04, 2.5, "(a) The student as the teacher sees it", fontsize=8, color=PRIMARY_INK, va="center")
     columns = [0.36, 1.06, 1.76]
-    row_action, row_state, row_score = 2.12, 1.62, 1.12
+    row_action, row_state, row_score = 1.23, 0.74, 0.25
     names = ["t", "t+1", "t+2"]
     for column, name in zip(columns, names):
         node(axis, column, row_action, f"$a_{{{name}}}$", shape="square", size=0.13)
@@ -228,36 +227,21 @@ def figure_pomdp():
     for column in columns:
         arrow(axis, (column, row_state - 0.15), (column, row_score + 0.15))                   # s_t -> o_t
     axis.text(columns[-1] + 0.12, row_state, "  ...", fontsize=8, color=SECONDARY_INK, va="center")
-    for y, text in [(row_action, "action: task mix\n(the teacher's choice)"), (row_state, "student\n(hidden)"),
-                    (row_score, "scores per task\n(observed)")]:
-        axis.text(2.2, y, text, fontsize=7, color=SECONDARY_INK, va="center", linespacing=1.15)
-    axis.text(0.62, row_score - 0.27, r"reward $r_{t+1}(k) = o_{t+1}(k) - o_t(k)$", fontsize=7, color=SECONDARY_INK,
-              va="center")
-
-    axis.text(0.04, 0.68, "(b) What the teacher keeps to choose $a_{t+1}$", fontsize=8, color=PRIMARY_INK,
-              va="center")
-    for y, who, source, memory, action in [
-            (0.4, "ideal", "$o_{1:t},\\ a_{1:t-1}$", "belief $p(s_t \\mid o_{1:t}, a_{1:t-1})$", "$a_{t+1}$"),
-            (0.12, "TSCL", "$r_{1:t}$", "$Q_t(k)$ per task, no belief", "$a_{t+1} = \\pi(|Q_t|)$")]:
-        axis.text(0.04, y, who, fontsize=7.5, color=SECONDARY_INK, va="center")
-        axis.text(0.87, y, source, fontsize=7.5, color=PRIMARY_INK, va="center", ha="right")
-        arrow(axis, (0.9, y), (1.02, y))
-        box(axis, 1.68, y, 1.3, 0.2, memory, face="#f4f4f4" if who == "TSCL" else "#eaf2fd", fontsize=7)
-        arrow(axis, (2.34, y), (2.46, y))
-        axis.text(2.49, y, action, fontsize=7.5, color=PRIMARY_INK, va="center")
+    for y, text in [(row_action, "action"), (row_state, "hidden state"), (row_score, "observation")]:
+        axis.text(2.2, y, text, fontsize=7, color=SECONDARY_INK, va="center")
     save(figure, "pomdp")
 
 
 def figure_batch_round():
     """One round of batch TSCL: the teacher's task mix a_t sets the training distribution, the student trains M
     steps on it, every task is scored on its validation set, and the score changes are the rewards."""
-    width, height = COLUMN, 2.0
+    width, height = COLUMN, 1.75
     figure = plt.figure(figsize=(width, height))
     axis = figure.add_axes([0, 0, 1, 1])
     axis.set_xlim(0, width)
     axis.set_ylim(0, height)
     axis.axis("off")
-    top, bottom, left, right = 1.55, 0.5, 0.62, 2.5
+    top, bottom, left, right = 1.3, 0.25, 0.62, 2.5
     box(axis, left, top, 1.08, 0.42, "teacher\n$Q(k)$ per task, policy $\\pi$", face="#fdeee5")
     box(axis, right, top, 1.36, 0.42, "student: $M$ training steps on\n$p_t(x) = \\Sigma_k\\, a_t(k)\\, p_k(x)$",
         face="#eaf2fd")
@@ -267,21 +251,17 @@ def figure_batch_round():
     arrow(axis, (right, top - 0.22), (right, bottom + 0.22))
     arrow(axis, (right - 0.7, bottom), (left + 0.56, bottom))
     arrow(axis, (left, bottom + 0.22), (left, top - 0.22))
-    axis.text(right + 0.06, (top + bottom) / 2, "after $M$ steps", fontsize=7, color=SECONDARY_INK, va="center")
-    axis.text(left - 0.06, (top + bottom) / 2, "update $Q$", fontsize=7, color=SECONDARY_INK, va="center", ha="right",
-              rotation=0)
+    axis.text(left - 0.06, (top + bottom) / 2, "update $Q$", fontsize=7, color=SECONDARY_INK, va="center", ha="right")
     axis.text((left + right) / 2 + 0.02, bottom + 0.06, "$o_t$", fontsize=7.5, color=SECONDARY_INK, ha="center")
-    # the action: a real task mix of the Window (Boltzmann) teacher on MATH (round 10, 5 levels)
+    # the action: a real task mix of the Window (Boltzmann) teacher on MATH (5 levels)
     rounds = [record for record in read_log("tscl_window_boltzmann_every50_s0") if record["type"] == "train"]
     probs = np.array(next(record["probs"] for record in rounds if record["step"] > 500))
-    inset = figure.add_axes([(left + right) / 2 / width - 0.065, (top + 0.04) / height, 0.13, 0.13])
+    inset = figure.add_axes([(left + right) / 2 / width - 0.065, (top + 0.04) / height, 0.13, 0.15])
     inset.bar(range(5), probs, color=LEVEL_COLORS, width=0.75)
     inset.set_ylim(0, max(probs) * 1.05)
     inset.axis("off")
     axis.text((left + right) / 2 + 0.02, top - 0.1, "task mix $a_t$", fontsize=7, color=SECONDARY_INK, ha="center",
               va="top")
-    axis.text(width / 2, 0.12, "addition (paper): $M$ = 10 steps of 4,096 examples\nMATH (ours): $M$ = 50 steps of 32 examples",
-              fontsize=6.8, color=SECONDARY_INK, ha="center", va="center", linespacing=1.3)
     save(figure, "batch_round")
 
 
@@ -307,11 +287,6 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
         for t in range(block_start + window, block_start + 2 * window):
             naive[t] = q_value
     estimates["Naive"] = np.array([naive.get(t, np.nan) for t in span])
-    q_value, online = 0.0, {}
-    for t in range(warm, end + 1):                          # Online: EMA of the score changes
-        q_value = alpha * changes[t] + (1 - alpha) * q_value
-        online[t] = q_value
-    estimates["Online"] = np.array([online[t] for t in span])
     q_value, windowed = 0.0, {}
     for t in range(warm, end + 1):                          # Window: EMA of the slope over the last K scores
         q_value = alpha * slope(t - window + 1, t) + (1 - alpha) * q_value
@@ -321,14 +296,10 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
     estimates["Sampling"] = np.array([changes[random_generator.integers(t - window + 1, t + 1)] for t in span])
     reference = np.array([slope(t - 20, t + 20) for t in span])   # the learning curve's slope (41-round fit)
 
-    figure, axes = plt.subplots(2, 4, figsize=(FULL, 2.75), sharey="row",
+    figure, axes = plt.subplots(2, 3, figsize=(FULL, 2.45), sharey="row",
                                 gridspec_kw={"height_ratios": [1.1, 1]})
     zoom = np.arange(now - 44, now + 1)
-    titles = {"Naive": "Naive: $r$ = slope of $K$ scores taken\nwith the same task mix, then $Q$",
-              "Online": "Online: $r_t = o_t - o_{t-1}$,\n$Q \\leftarrow \\alpha r_t + (1-\\alpha) Q$",
-              "Window": "Window: $r_t$ = slope of the last $K$\nscores, then $Q$ as in Online",
-              "Sampling": "Sampling: $\\tilde r$ = one of the last $K$\nchanges, drawn at random"}
-    for column, name in enumerate(["Naive", "Online", "Window", "Sampling"]):
+    for column, name in enumerate(["Naive", "Window", "Sampling"]):
         axis = axes[0, column]
         style(axis)
         axis.scatter(zoom, scores[zoom], s=3.5, color=SECONDARY_INK, zorder=3, linewidths=0)
@@ -340,30 +311,18 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
                 fit = np.polyfit(np.arange(first, block_end + 1), scores[first:block_end + 1], 1)
                 x = np.array([first, block_end])
                 axis.plot(x, np.polyval(fit, x), color=TEAL, linewidth=1.3, zorder=4)
-        elif name == "Online":
-            for back, t in enumerate(range(now, now - 25, -1)):
-                weight = (1 - alpha) ** back
-                axis.plot([t, t], [scores[t - 1], scores[t]], color=TEAL, linewidth=1.4,
-                          alpha=max(weight, 0.08), zorder=4, solid_capstyle="butt")
-            axis.text(now - 43, 0.95, "older changes count less", transform=axis.get_xaxis_transform(),
-                      fontsize=6.5, color=SECONDARY_INK, va="top")
         elif name == "Window":
             recent = np.arange(now - window + 1, now + 1)
             axis.scatter(recent, scores[recent], s=6, color=TEAL, zorder=4, linewidths=0)
             fit = np.polyfit(recent, scores[recent], 1)
             x = np.array([recent[0] - 2, recent[-1] + 1])
             axis.plot(x, np.polyval(fit, x), color=TEAL, linewidth=1.3, zorder=4)
-            axis.text(now - 43, 0.95, "the window moves by one\nround every round", transform=axis.get_xaxis_transform(),
-                      fontsize=6.5, color=SECONDARY_INK, va="top")
         else:
             drawn = random_generator.integers(now - window + 1, now + 1)
             for t in range(now - window + 1, now + 1):
                 axis.plot([t, t], [scores[t - 1], scores[t]], color=TEAL, linewidth=2.2 if t == drawn else 1.2,
                           alpha=1.0 if t == drawn else 0.3, zorder=4, solid_capstyle="butt")
-            axis.annotate("drawn", (drawn, (scores[drawn - 1] + scores[drawn]) / 2), xytext=(-22, 8),
-                          textcoords="offset points", fontsize=6.5, color=PRIMARY_INK,
-                          arrowprops=dict(arrowstyle="-", color=SECONDARY_INK, linewidth=0.5))
-        axis.set_title(titles[name], loc="left", fontsize=7.5, color=PRIMARY_INK, pad=3, linespacing=1.2)
+        panel_title(axis, name)
         axis.set_xlim(zoom[0] - 1, zoom[-1] + 1)
         axis.xaxis.set_major_locator(ticker.MultipleLocator(20))
 
@@ -388,32 +347,6 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
     save(figure, "teacher_mechanisms")
 
 
-def figure_policies(run="tscl_online_boltzmann_every50_s0", round_index=5, epsilon=0.1, tau=0.01):
-    """From |Q| to a task mix: epsilon-greedy and Boltzmann on the same real Q (TSCL Online on MATH, round 5)."""
-    rounds = [record for record in read_log(run) if record["type"] == "round"]
-    q_abs = np.abs(np.array(rounds[round_index]["Q"]))                               # (5,)
-    greedy = np.full(5, epsilon / 5)
-    greedy[np.argmax(q_abs)] += 1 - epsilon
-    boltzmann = np.exp(q_abs / tau) / np.exp(q_abs / tau).sum()
-    figure, axes = plt.subplots(1, 3, figsize=(COLUMN, 1.3))
-    panels = [(q_abs, f"$|Q(k)|$ after\nround {round_index}", None),
-              (greedy, f"ε-greedy\n(ε = {epsilon})", (0, 1)),
-              (boltzmann, f"Boltzmann\n(τ = {tau})", (0, 1))]
-    for axis, (values, title, limits) in zip(axes, panels):
-        style(axis)
-        axis.grid(False, axis="x")
-        axis.bar(range(1, 6), values, color=LEVEL_COLORS, width=0.72)
-        axis.set_xticks(range(1, 6))
-        axis.set_title(title, loc="center", fontsize=7, color=PRIMARY_INK, pad=3, linespacing=1.15)
-        if limits:
-            axis.set_ylim(*limits)
-            axis.set_yticks([0, 0.5, 1])
-        label(axis, x="level $k$")
-    label(axes[1], y="share $a_t(k)$")
-    figure.tight_layout(pad=0.3, w_pad=0.8)
-    save(figure, "policies")
-
-
 # ----------------------------------------------------------------------------- reproduction (LSTM addition)
 def reproduction_runs(config):
     """Finished runs of a reproduction config: (folder, list of round records, solved round or None)."""
@@ -427,45 +360,6 @@ def reproduction_runs(config):
         if end:
             runs.append((folder, [record for record in records if record["type"] == "round"], end[-1]["solved_round"]))
     return runs
-
-
-def figure_reproduction_convergence(smooth=101):
-    """Overall validation accuracy (all 9 tasks) during training, mean over the finished seeds. A run stops when it
-    passes 99%; after that its last value is carried forward."""
-    figure, axis = plt.subplots(figsize=(COLUMN, 2.3))
-    style(axis)
-    rounds = np.arange(ROUND_CAP + 1)
-    for config, name, _ in REPRODUCTION:
-        runs = reproduction_runs(config)
-        curves = []
-        for _, records, _ in runs:
-            values = np.array([record["val_acc"] for record in records])
-            index = np.array([record["round"] for record in records])
-            curve = np.full(len(rounds), values[-1])
-            curve[index] = values
-            curve[:index[-1] + 1] = np.interp(rounds[:index[-1] + 1], index, values)
-            curves.append(curve)
-        mean = moving_average(np.mean(curves, axis=0), smooth)
-        if config == "uniform":
-            color, style_line = BASELINE_INK, (0, (4, 2))
-        elif config == "combined":
-            color, style_line = MANUAL_INK, (0, (1.2, 1.2))
-        else:
-            color, style_line = TEACHER_COLORS[name], "-"
-        seeds_note = f" ({len(runs)} seed{'s' if len(runs) > 1 else ''})"
-        axis.plot(rounds / 1000, 100 * mean, color=color, linestyle=style_line, linewidth=1.1, label=name + seeds_note)
-    axis.axhline(99, color=SECONDARY_INK, linewidth=0.6, linestyle=(0, (1, 1.5)))
-    axis.set_xlim(0, ROUND_CAP / 1000)
-    axis.set_ylim(0, 101)
-    axis.set_yticks([0, 25, 50, 75, 100])
-    axis.xaxis.set_major_locator(ticker.MultipleLocator(5))
-    axis.xaxis.set_major_formatter(ticker.FuncFormatter(lambda value, _: f"{value:.0f}k"))
-    label(axis, x="teacher round (40,960 training examples each)", y="validation accuracy (%)")
-    handles, labels = axis.get_legend_handles_labels()
-    figure.legend(handles, labels, loc="lower center", bbox_to_anchor=(0.5, 0.0), ncol=2, fontsize=6.5,
-                  handlelength=1.8, borderaxespad=0.2, labelspacing=0.3, columnspacing=1.2)
-    figure.tight_layout(pad=0.3, rect=(0, 0.23, 1, 1))
-    save(figure, "reproduction_convergence")
 
 
 def figure_reproduction_task_mix(run="reproduction/runs/sampling_s0", window=150, max_round=7500):
@@ -503,26 +397,45 @@ def figure_reproduction_task_mix(run="reproduction/runs/sampling_s0", window=150
 
 
 # ----------------------------------------------------------------------------- LLM SFT on MATH
+def loss_curve(names, kind, smooth=21):
+    """Mean and standard error over runs of the training loss (kind "train": the batch's mean token loss, logged
+    every 10 steps from step 10, centred moving average over `smooth` logged points per run, shorter at the ends)
+    or the validation loss (kind "val": mean token loss on one reference solution of each validation problem,
+    logged every 50 steps from step 0). Returns steps (S,), mean (S,), standard error (S,)."""
+    curves = []
+    for name in names:
+        by_step = {record["step"]: record["loss"] for record in read_log(name) if record["type"] == kind}
+        steps = sorted(by_step)
+        values = np.array([by_step[step] for step in steps])                       # (S,)
+        if kind == "train" and smooth > 1:
+            half = smooth // 2
+            values = np.array([values[max(0, index - half):index + half + 1].mean() for index in range(len(values))])
+        curves.append(dict(zip(steps, values)))
+    common = sorted(set.intersection(*[set(curve) for curve in curves]))
+    stacked = np.array([[curve[step] for step in common] for curve in curves])     # (runs, S)
+    error = stacked.std(axis=0, ddof=1) / np.sqrt(len(curves)) if len(curves) > 1 else np.zeros(len(common))
+    return np.array(common), stacked.mean(axis=0), error
+
+
 def figure_llm_teachers():
-    """Every teacher and ordinary SFT (3 seeds each): accuracy on training problems, on the validation problems the
-    teachers observe, and on MATH-500, every 200 steps from step 0."""
+    """Every teacher and ordinary SFT (3 seeds each): training loss, validation loss (the validation problems the
+    teachers score) and MATH-500 accuracy, from step 0."""
     figure, axes = plt.subplots(1, 3, figsize=(FULL, 2.05))
-    panels = [("train_acc", "(a) training problems", (25, 75)),
-              ("val_acc", "(b) validation problems (seen by the teacher)", (25, 65)),
-              ("test_acc", "(c) MATH-500", (25, 47))]
-    for axis, (key, title, limits) in zip(axes, panels):
-        style(axis)
-        for prefix, name in LLM_TEACHERS:
-            steps, mean, error = eval_curve(seeds(prefix), value=lambda record, key=key: record[key])
-            color = color_of(name)
+    for prefix, name in LLM_TEACHERS:
+        names = seeds(prefix)
+        color = color_of(name)
+        for axis, (steps, mean, error) in zip(axes, [loss_curve(names, "train"), loss_curve(names, "val"),
+                                                     eval_curve(names)]):
             axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.12, linewidth=0)
             axis.plot(steps, mean, color=color, linewidth=1.5 if name == "ordinary SFT" else 1.0,
                       zorder=3 if name == "ordinary SFT" else 2, label=name)
+    for axis, title, y in zip(axes, ["(a) training loss", "(b) validation loss", "(c) test accuracy (MATH-500)"],
+                              ["mean token loss", "mean token loss", "accuracy (%)"]):
+        style(axis)
         steps_axis(axis)
-        axis.set_ylim(*limits)
         panel_title(axis, title)
-        label(axis, x="training step")
-    label(axes[0], y="accuracy (%)")
+        label(axis, x="training step", y=y)
+    axes[2].set_ylim(25, 47)
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="upper center", ncol=6, bbox_to_anchor=(0.5, 1.0), fontsize=7,
                   handlelength=1.8, columnspacing=1.4)
@@ -588,180 +501,103 @@ def gain_by_step(names, step=200):
     return (mean[steps == step][0] - mean[0]) / (mean[-1] - mean[0])
 
 
-def figure_ablation_start():
-    """4.1: ordinary SFT, MATH-500 accuracy per level (3 seeds). The base model already solves part of every level,
-    and every level gains in the first 200 steps."""
-    figure, axis = plt.subplots(figsize=(COLUMN, 1.75))
-    style(axis)
-    names = seeds(SFT_DEFAULT)
-    for level in range(1, 6):
-        steps, mean, error = eval_curve(names, value=lambda record, level=level: record["test_acc_by_level"][f"L{level}"])
-        axis.fill_between(steps, mean - error, mean + error, color=LEVEL_COLORS[level - 1], alpha=0.15, linewidth=0)
-        axis.plot(steps, mean, color=LEVEL_COLORS[level - 1], linewidth=1.3, label=f"level {level}")
-    axis.axvline(200, color=BASELINE_INK, linewidth=0.8, linestyle=(0, (3, 2)))
-    share = gain_by_step(names)
-    axis.text(240, 97, f"step 200: {100 * share:.0f}% of the\nfinal gain (all levels)", fontsize=6.5,
-              color=SECONDARY_INK, va="top")
-    steps_axis(axis)
-    axis.set_ylim(0, 100)
-    label(axis, x="training step", y="MATH-500 accuracy (%)")
-    axis.legend(loc="center left", bbox_to_anchor=(1.01, 0.5), fontsize=7, borderaxespad=0, handlelength=1.4)
-    figure.tight_layout(pad=0.3)
-    save(figure, "ablation_start")
-
-
-def dot(axis, x, summary, color, offset=0.0, label_text=None, marker="o"):
-    mean, error, count = summary
-    axis.errorbar(x + offset, mean, yerr=None if np.isnan(error) else error, fmt=marker, color=color, markersize=3.5,
-                  elinewidth=0.9, capsize=1.8, label=label_text, markerfacecolor=color if count > 1 else "white",
-                  markeredgewidth=0.9)
-
-
-def figure_ablation_data():
-    """4.2: (a) how often the teacher acts, (b) batch size. Full MATH test at step 3,000, mean of 3 seeds ±
-    standard error (hollow marker: 1 seed)."""
-    figure, (left, right) = plt.subplots(1, 2, figsize=(COLUMN, 1.6), gridspec_kw={"width_ratios": [1, 1.15]})
-    for axis in (left, right):
-        style(axis)
-        axis.grid(False, axis="x")
-    sft = final_summary(seeds(SFT_DEFAULT))
-    left.axhspan(sft[0] - sft[1], sft[0] + sft[1], color=BASELINE_INK, alpha=0.15, linewidth=0)
-    left.axhline(sft[0], color=BASELINE_INK, linewidth=0.9, label="ordinary SFT")
-    every = [10, 50, 100, 200]
-    for index, steps in enumerate(every):
-        prefix = TSCL_DEFAULT if steps == 50 else f"tscl_online_boltzmann_every{steps}"
-        dot(left, index, final_summary(seeds(prefix)), TSCL, label_text="TSCL" if index == 1 else None)
-    left.set_xticks(range(4), [f"{steps}\n({3000 // steps})" for steps in every])
-    left.set_xlim(-0.5, 3.5)
-    left.set_ylim(40.5, 43.5)
-    label(left, x="steps per round\n(rounds)", y="full MATH test (%)")
-    panel_title(left, "(a) teacher frequency")
-    left.legend(loc="lower left", fontsize=6.5, handlelength=1.2, borderaxespad=0.1)
-
-    sizes = [32, 64, 128, 256]
-    for name, color, offset, prefix_of in [
-            ("ordinary SFT", BASELINE_INK, -0.08, lambda size: SFT_DEFAULT if size == 32 else f"sft_proportional_3000_bs{size}"),
-            ("TSCL", TSCL, 0.08, lambda size: TSCL_DEFAULT if size == 32 else f"tscl_online_boltzmann_every50_bs{size}")]:
-        summaries = [final_summary(seeds(prefix_of(size))) for size in sizes]
-        right.plot(np.arange(4) + offset, [summary[0] for summary in summaries], color=color, linewidth=0.8)
-        for index, summary in enumerate(summaries):
-            dot(right, index, summary, color, offset=offset, label_text=name if index == 0 else None)
-    right.set_xticks(range(4), [f"{size}\n({1600 * size // 32:,})" for size in sizes])
-    right.set_xlim(-0.4, 3.4)
-    right.set_ylim(41.5, 45)
-    label(right, x="batch size\n(examples per round)")
-    panel_title(right, "(b) batch size")
-    right.legend(loc="lower right", fontsize=6.5, handlelength=1.2, borderaxespad=0.1)
-    figure.tight_layout(pad=0.3, w_pad=0.6)
-    save(figure, "ablation_data")
-
-
-FIXED_MIXTURES = [   # runs (1,000 steps, 2 seeds), label, colour, line style
-    ("fixed_easy", "easy only (levels 1-2)", LEVEL_COLORS[0], "-"),
-    ("uniform", "uniform over levels", "#555555", (0, (3, 2))),
-    ("fixed_hard", "hard only (levels 4-5)", LEVEL_COLORS[4], "-"),
-]
-
-
 def level_accuracies(prefix, count=2):
     """(seeds, 5) full-MATH-test accuracy per level, in percent."""
     return np.array([[100 * FINAL[f"{prefix}_s{seed}"]["by_level"][f"L{level}"] for level in range(1, 6)]
                      for seed in range(count)])
 
 
-def figure_ablation_transfer():
-    """4.3: (a) fixed level mixes (1,000 steps, 2 seeds): accuracy per test level minus ordinary SFT's. Training only
-    on hard levels does as well on the easy levels; training only on easy levels loses on the hard ones.
-    (b) Tasks as the 5 levels or the 7 subjects (3,000 steps, 3 seeds)."""
-    figure, (left, right) = plt.subplots(1, 2, figsize=(COLUMN, 2.0), gridspec_kw={"width_ratios": [1.6, 1]})
-    for axis in (left, right):
-        style(axis)
-    reference = level_accuracies("sft_proportional")
-    left.axhline(0, color=BASELINE_INK, linewidth=0.9, label="ordinary SFT")
-    for prefix, name, color, line_style in FIXED_MIXTURES:
-        values = level_accuracies(prefix)
-        difference = values.mean(axis=0) - reference.mean(axis=0)
-        error = np.sqrt(values.var(axis=0, ddof=1) / len(values) + reference.var(axis=0, ddof=1) / len(reference))
-        left.errorbar(np.arange(1, 6), difference, yerr=error, color=color, linestyle=line_style, linewidth=1.0,
-                      marker="o", markersize=2.8, elinewidth=0.7, capsize=1.5, label=name)
-    left.set_xticks(range(1, 6))
-    left.set_xlim(0.7, 5.3)
-    left.set_ylim(-6, 4)
-    label(left, x="test level", y="accuracy minus\nordinary SFT (points)")
-    panel_title(left, "(a) fixed level mixes")
-
-    right.grid(False, axis="x")
-    sft = final_summary(seeds(SFT_DEFAULT))
-    right.axhspan(sft[0] - sft[1], sft[0] + sft[1], color=BASELINE_INK, alpha=0.15, linewidth=0)
-    right.axhline(sft[0], color=BASELINE_INK, linewidth=0.9)
-    right.text(1.45, sft[0] - 0.08, "ordinary\nSFT", fontsize=6, color=SECONDARY_INK, ha="right", va="top",
-               linespacing=1.1)
-    for index, prefix in enumerate([TSCL_DEFAULT, "tscl_online_boltzmann_every50_subject"]):
-        dot(right, index, final_summary(seeds(prefix)), TSCL)
-    right.set_xticks(range(2), ["5 levels", "7 subjects"])
-    right.set_xlim(-0.5, 1.5)
-    right.set_ylim(41, 43.5)
-    label(right, x="TSCL tasks", y="full MATH test (%)")
-    panel_title(right, "(b) tasks")
-    handles, labels = left.get_legend_handles_labels()
-    figure.legend(handles, labels, loc="upper center", ncol=2, fontsize=6.5, handlelength=1.8, columnspacing=1.2,
-                  labelspacing=0.3, bbox_to_anchor=(0.5, 1.0))
-    figure.tight_layout(pad=0.3, w_pad=0.6, rect=(0, 0, 1, 0.84))
-    save(figure, "ablation_transfer")
+def section_four_figure(height=1.85, plot_width=1.40):
+    """One plot with the same plot area in every section-4 figure (so they line up) and room for the legend on
+    the right, like the poster."""
+    width = COLUMN
+    left, bottom, top = 0.40, 0.3, 0.06                                       # inches
+    figure = plt.figure(figsize=(width, height))
+    axis = figure.add_axes([left / width, bottom / height, plot_width / width, (height - bottom - top) / height])
+    style(axis)
+    steps_axis(axis)
+    return figure, axis
 
 
-def round_changes(name, after=200):
-    """All round-to-round changes of the teacher's per-level scores after `after` steps (points), (rounds-1, 5)."""
-    rounds = [record for record in read_log(name) if record["type"] == "round" and record["step"] >= after]
-    return np.diff(100 * np.array([record["scores"] for record in rounds]), axis=0)
+def right_legend(axis, title=None):
+    legend = axis.legend(loc="center left", bbox_to_anchor=(1.03, 0.5), fontsize=6.5, handlelength=1.3,
+                         handletextpad=0.4, labelspacing=0.3, borderaxespad=0, title=title, title_fontsize=6.5,
+                         alignment="left")
+    if title:
+        legend.get_title().set_color(SECONDARY_INK)
+    figure = axis.figure
+    right = legend.get_window_extent(figure.canvas.get_renderer()).x1 / figure.dpi      # inches
+    if right > figure.get_figwidth() - 0.01:
+        print(f"  WARNING: the legend ends at {right:.2f} in, past the figure width {figure.get_figwidth():.2f} in")
 
 
-def figure_ablation_noise():
-    """4.4: (a) how much a level's validation score moves between rounds (standard deviation, after step 200) and
-    its average change, for 32, 128 and 256 validation problems per level (TSCL every 100 steps, 3 seeds).
-    (b) Full MATH test: TSCL against ordinary SFT trained on the same split."""
-    figure, (left, right) = plt.subplots(1, 2, figsize=(COLUMN, 1.7))
-    for axis in (left, right):
-        style(axis)
-    sizes = np.array([32, 128, 256])
-    prefixes = ["tscl_online_boltzmann_every100", "tscl_online_boltzmann_every100_val128",
-                "tscl_online_boltzmann_every100_val256"]
-    spread, trend = [], []
-    for prefix in prefixes:
-        changes = np.concatenate([round_changes(name) for name in seeds(prefix)])
-        spread.append(changes.std())
-        trend.append(changes.mean())
-    grid = np.linspace(28, 290, 100)
-    left.plot(grid, spread[0] * np.sqrt(sizes[0] / grid), color=SECONDARY_INK, linewidth=0.8, linestyle=(0, (3, 2)),
-              label=r"$\propto 1/\sqrt{n}$")
-    left.plot(sizes, spread, "o", color=TSCL, markersize=3.5, label="standard deviation")
-    left.plot(sizes, trend, "o", color=TSCL, markersize=3.5, markerfacecolor="white", markeredgewidth=0.9,
-              label="average change")
-    left.axhline(0, color=AXIS, linewidth=0.6)
-    left.set_xscale("log", base=2)
-    left.set_xticks(sizes, [str(size) for size in sizes])
-    left.xaxis.set_minor_locator(ticker.NullLocator())
-    left.set_ylim(-0.8, 8)
-    label(left, x="validation problems\nper level $n$", y="change of a level's score\nper round (points)")
-    panel_title(left, "(a) score changes")
-    left.legend(loc="upper right", fontsize=6, handlelength=1.3, borderaxespad=0.1, labelspacing=0.25)
+def figure_ablation_start():
+    """4.1: ordinary SFT, MATH-500 accuracy per level (3 seeds). The base model already solves part of every level,
+    and every level gains in the first 200 steps (dashed line)."""
+    figure, axis = section_four_figure(plot_width=2.25)                        # short legend: a wider plot
+    names = seeds(SFT_DEFAULT)
+    for level in range(1, 6):
+        steps, mean, error = eval_curve(names, value=lambda record, level=level: record["test_acc_by_level"][f"L{level}"])
+        axis.fill_between(steps, mean - error, mean + error, color=LEVEL_COLORS[level - 1], alpha=0.15, linewidth=0)
+        axis.plot(steps, mean, color=LEVEL_COLORS[level - 1], linewidth=1.2, label=f"level {level}")
+    axis.axvline(200, color=BASELINE_INK, linewidth=0.8, linestyle=(0, (3, 2)))
+    axis.set_ylim(0, 100)
+    label(axis, x="training step", y="MATH-500 accuracy (%)")
+    right_legend(axis)
+    save(figure, "ablation_start")
+    print(f"  share of the MATH-500 gain reached at step 200: {100 * gain_by_step(names):.0f}%")
 
-    sft_prefixes = [SFT_DEFAULT, "sft_proportional_3000_val128", "sft_proportional_3000_val256"]
-    for name, color, offset, group in [("ordinary SFT", BASELINE_INK, -0.06, sft_prefixes), ("TSCL", TSCL, 0.06, prefixes)]:
-        summaries = [final_summary(seeds(prefix)) for prefix in group]
-        right.plot(np.arange(3) + offset, [summary[0] for summary in summaries], color=color, linewidth=0.8)
-        for index, summary in enumerate(summaries):
-            dot(right, index, summary, color, offset=offset, label_text=name if index == 0 else None)
-    right.grid(False, axis="x")
-    right.set_xticks(range(3), [str(size) for size in sizes])
-    right.set_xlim(-0.4, 2.4)
-    right.set_ylim(41, 43.5)
-    label(right, x="validation problems\nper level $n$", y="full MATH test (%)")
-    panel_title(right, "(b) final accuracy")
-    right.legend(loc="upper right", fontsize=6, handlelength=1.2, borderaxespad=0.1)
-    figure.tight_layout(pad=0.3, w_pad=0.8)
-    save(figure, "ablation_noise")
-    print(f"  noise: standard deviation {np.round(spread, 2).tolist()}, average change {np.round(trend, 2).tolist()}")
+
+BATCH_COLORS = {32: SERIES[0], 64: SERIES[2], 128: SERIES[6], 256: SERIES[3]}
+VALIDATION_COLORS = {32: SERIES[0], 128: SERIES[6], 256: SERIES[3]}
+ABLATIONS = {   # figure: curves (legend label, run prefix, colour, line style); ordinary SFT solid, TSCL dashed
+    "ablation_frequency": [   # 4.2: how often the teacher acts (3,000 / steps = rounds)
+        ("ordinary SFT", SFT_DEFAULT, BASELINE_INK, "-"),
+        ("every 10 steps", "tscl_online_boltzmann_every10", SERIES[0], "-"),
+        ("every 50 steps", TSCL_DEFAULT, TSCL, "-"),
+        ("every 100 steps", "tscl_online_boltzmann_every100", SERIES[2], "-"),
+        ("every 200 steps", "tscl_online_boltzmann_every200", SERIES[3], "-"),
+    ],
+    "ablation_batch": [   # 4.2: more examples per round
+        curve for size, color in BATCH_COLORS.items() for curve in [
+            (f"SFT, batch {size}", SFT_DEFAULT if size == 32 else f"sft_proportional_3000_bs{size}", color, "-"),
+            (f"TSCL, batch {size}", TSCL_DEFAULT if size == 32 else f"tscl_online_boltzmann_every50_bs{size}", color,
+             (0, (3, 1.5)))]
+    ],
+    "ablation_tasks": [   # 4.3: levels or subjects as the tasks
+        ("ordinary SFT", SFT_DEFAULT, BASELINE_INK, "-"),
+        ("TSCL, 5 levels", TSCL_DEFAULT, TSCL, "-"),
+        ("TSCL, 7 subjects", "tscl_online_boltzmann_every50_subject", SERIES[6], "-"),
+    ],
+    "ablation_score": [   # 4.4: the teacher's score
+        ("ordinary SFT", SFT_DEFAULT, BASELINE_INK, "-"),
+        ("TSCL, accuracy", TSCL_DEFAULT, TSCL, "-"),
+        ("TSCL, accuracy + loss", "tscl_online_boltzmann_every50_accuracy_and_loss", SERIES[6], "-"),
+    ],
+    "ablation_validation_size": [   # 4.4: validation problems per level (TSCL every 100 steps)
+        curve for size, color in VALIDATION_COLORS.items() for curve in [
+            (f"SFT, {size} per level", SFT_DEFAULT if size == 32 else f"sft_proportional_3000_val{size}", color, "-"),
+            (f"TSCL, {size} per level", "tscl_online_boltzmann_every100" + ("" if size == 32 else f"_val{size}"), color,
+             (0, (3, 1.5)))]
+    ],
+}
+
+
+def figure_ablation(name):
+    """MATH-500 accuracy during training (mean of the seeds, standard-error band); the legend gives the final
+    full-MATH-test accuracy (mean of the seeds)."""
+    figure, axis = section_four_figure()
+    for label_text, prefix, color, line_style in ABLATIONS[name]:
+        names = seeds(prefix)
+        steps, mean, error = eval_curve(names)
+        final, _, count = final_summary(names)
+        note = f"{final:.1f}%" + (f" ({count} seed{'s' if count > 1 else ''})" if count < 3 else "")
+        axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.13, linewidth=0)
+        axis.plot(steps, mean, color=color, linewidth=1.1, linestyle=line_style, label=f"{label_text}: {note}")
+    axis.set_ylim(25, 47)
+    label(axis, x="training step", y="MATH-500 accuracy (%)")
+    right_legend(axis, title="full MATH test at the end")
+    save(figure, name)
 
 
 # ----------------------------------------------------------------------------- tables (booktabs, ICML style)
@@ -1008,48 +844,45 @@ $\mathcal{V}_k$; round length $M$; batch size $B$; teacher (Online, Window or Sa
 
 
 FIGURES = [   # (name, two columns?, draft caption)
-    ("pomdp", False, r"""(a) TSCL as a POMDP. The student's state $s_t$ (its weights) is hidden. The teacher chooses the
-task mix $a_t$ and observes the student's score on every task, $o_t$. The reward is the change of the scores.
-(b) An ideal teacher would keep a belief over the student's state. TSCL keeps only an estimate $Q_t(k)$ of each
-task's learning progress."""),
+    ("pomdp", False, r"""TSCL as a POMDP. The student's state $s_t$ (its weights) is hidden. The teacher chooses the task
+mix $a_t$ and observes the student's score on every task, $o_t$. The reward is the change of the scores,
+$r_{t+1}(k) = o_{t+1}(k) - o_t(k)$."""),
     ("batch_round", False, r"""One round of batch TSCL. The teacher turns its estimates $Q$ into a task mix $a_t$, the
 student trains $M$ steps on the mixture of the tasks' data, and the teacher updates $Q$ with the change of the
-validation scores. The bars are a real task mix of the Window (Boltzmann) teacher over the 5 MATH levels."""),
+validation scores. The bars are a real task mix of the Window (Boltzmann) teacher over the 5 MATH levels. Addition
+(paper): $M = 10$ steps of 4{,}096 examples. MATH (ours): $M = 50$ steps of 32 examples."""),
     ("teacher_mechanisms", True, r"""How each teacher estimates learning progress, shown on the 3-digit task of an LSTM
 addition run (Online $\epsilon$-greedy, seed 0). Top: the task's validation score and what each teacher uses at
-round 845 (dotted line in the bottom row). Bottom: each teacher's estimate, computed from this run's scores, against
-the slope of the learning curve (dashed, least-squares fit over 41 rounds)."""),
-    ("policies", False, r"""From learning progress to sampling probabilities, for the $|Q|$ of the Online teacher after
-round 5 of a MATH run. $\epsilon$-greedy gives $\epsilon/N$ to every task and the remaining $1-\epsilon$ to the task
-with the largest $|Q|$. Boltzmann samples in proportion to $\exp(|Q(k)|/\tau)$."""),
-    ("reproduction_convergence", False, r"""Our reproduction on LSTM addition: validation accuracy over all 9 tasks,
-mean over seeds, moving average over 101 rounds. A run stops when it reaches 99\% (dotted line), and its last value
-is carried forward."""),
+round 845 (dotted line in the bottom row). Naive: the slope of $K$ scores taken with the same task mix. Window: the
+slope of the last $K$ scores. Sampling: one of the last $K$ score changes, drawn at random (dark). Bottom: each
+teacher's estimate, computed from this run's scores, against the slope of the learning curve (dashed,
+least-squares fit over 41 rounds)."""),
     ("reproduction_task_mix", False, r"""The curriculum found by the Sampling teacher on LSTM addition (seed 0, first
 7{,}500 rounds). Top: share of each number length in the training data (moving average over 150 rounds). Bottom:
 validation accuracy on each number length."""),
-    ("llm_teachers", True, r"""All teachers against ordinary SFT on MATH, mean of 3 seeds $\pm$ standard error, every 200
-steps from the base model (step 0). (a) 160 training problems (32 per level). (b) The 160 validation problems the
-teachers score. (c) MATH-500."""),
+    ("llm_teachers", True, r"""All teachers against ordinary SFT on MATH, mean of 3 seeds $\pm$ standard error.
+(a) Training loss (mean token loss of each batch, moving average over 200 steps). (b) Validation loss on the 160
+validation problems the teachers score, from step 0. (c) MATH-500 accuracy every 200 steps, from step 0."""),
     ("llm_teacher_view", False, r"""The Window (Boltzmann) teacher on MATH (seed 0). Top: share of each level in the
 training data, changed every 50 steps. Bottom: what the teacher observes, the accuracy on the 32 validation problems
 of each level."""),
     ("llm_algebra", False, r"""Training and testing on Algebra only, with the 5 levels of Algebra as tasks: accuracy on
 the 124 Algebra problems of MATH-500, mean of 3 seeds $\pm$ standard error."""),
     ("ablation_start", False, r"""The student does not start from zero. MATH-500 accuracy per level of ordinary SFT
-(3 seeds). The base model already solves part of every level, and most of the gain of 3{,}000 steps is reached by
+(3 seeds). The base model already solves part of every level, and 94\% of the gain of 3{,}000 steps is reached by
 step 200 (dashed line)."""),
-    ("ablation_data", False, r"""The teacher sees few rounds. Full MATH test after 3{,}000 steps, mean of 3 seeds $\pm$
-standard error (hollow marker: 1 seed). (a) TSCL with the teacher acting every 10 to 200 steps (300 to 15 rounds);
-the band is ordinary SFT. (b) Larger batches, so more examples per round."""),
-    ("ablation_transfer", False, r"""Levels are not separate tasks. (a) Fixed mixes of levels (1{,}000 steps, 2 seeds):
-accuracy per test level minus ordinary SFT. Training only on levels 4--5 stays within about 1 point of ordinary SFT
-on levels 1--2, while training only on levels 1--2 loses 3 to 4 points on levels 3--4. (b) TSCL with the 7 subjects
-as tasks instead of the 5 levels (3 seeds; the band is ordinary SFT)."""),
-    ("ablation_noise", False, r"""Accuracy is a noisy signal (TSCL Online Boltzmann, teacher every 100 steps, 3 seeds).
-(a) Standard deviation and average of the change of a level's validation score between rounds, after step 200,
-against the number of validation problems per level $n$. The dashed line falls as $1/\sqrt{n}$. (b) Full MATH test
-after 3{,}000 steps. Ordinary SFT is trained on the same split (the validation problems are removed from training)."""),
+    ("ablation_frequency", False, r"""How often the teacher acts: every 10, 50, 100 or 200 steps (300, 60, 30 or 15
+rounds). MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps."""),
+    ("ablation_batch", False, r"""Batch size 32 to 256, so 1{,}600 to 12{,}800 examples per round (teacher every 50
+steps). Solid: ordinary SFT. Dashed: TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full
+MATH test after 3{,}000 steps."""),
+    ("ablation_tasks", False, r"""The 5 levels or the 7 subjects as the teacher's tasks. MATH-500 accuracy, mean of 3
+seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps."""),
+    ("ablation_score", False, r"""The teacher's score: validation accuracy, or validation accuracy plus validation loss.
+MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps."""),
+    ("ablation_validation_size", False, r"""32, 128 or 256 validation problems per level (teacher every 100 steps). The
+validation problems are removed from training, so ordinary SFT is rerun for each size. Solid: ordinary SFT. Dashed:
+TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps."""),
 ]
 
 
@@ -1070,11 +903,10 @@ def figures_include():
 
 OUTPUTS = {
     "pomdp": figure_pomdp, "batch_round": figure_batch_round, "teacher_mechanisms": figure_teacher_mechanisms,
-    "policies": figure_policies, "reproduction_convergence": figure_reproduction_convergence,
     "reproduction_task_mix": figure_reproduction_task_mix, "llm_teachers": figure_llm_teachers,
     "llm_teacher_view": figure_llm_teacher_view, "llm_algebra": figure_llm_algebra,
-    "ablation_start": figure_ablation_start, "ablation_data": figure_ablation_data,
-    "ablation_transfer": figure_ablation_transfer, "ablation_noise": figure_ablation_noise,
+    "ablation_start": figure_ablation_start,
+    **{name: (lambda name=name: figure_ablation(name)) for name in ABLATIONS},
     "table_reproduction": table_reproduction, "table_llm_setup": table_llm_setup,
     "table_paper_vs_ours": table_paper_vs_ours, "table_llm_results": table_llm_results,
     "table_ablations": table_ablations, "table_fixed_mixtures": table_fixed_mixtures,
