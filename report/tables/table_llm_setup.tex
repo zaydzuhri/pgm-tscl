@@ -1,20 +1,20 @@
 \begin{table}[t]
-\caption{Setup of TSCL for supervised fine-tuning (SFT) of an LLM on MATH.}
+\caption{Setup of TSCL for SFT on MATH.}
 \label{tab:llm-setup}
 \centering
 \small
-\begin{tabular}{@{}lp{0.72\columnwidth}@{}}
+\begin{tabular}{@{}ll@{}}
 \toprule
-Student & Qwen3-0.6B-Base, plain prompt (no chat template) \\
-Training data & DART-Math pool: about 1.6M correct solutions to the 7{,}500 MATH training problems, sampled from
-DeepSeekMath-7B-RL (about 200 per problem) \\
-Tasks & the 5 MATH difficulty levels \\
-Validation & 32 training problems per level held out with all their solutions; the same split in every run \\
-Round & 50 training steps; then $o_t(k)$ = accuracy (greedy decoding) on the 32 validation problems of level $k$ \\
-Training & 3{,}000 steps $\times$ 32 examples, AdamW, learning rate $10^{-5}$, 20\% warmup, cosine decay \\
+Student & Qwen3-0.6B-Base \\
+Training data & DART-Math pool (1.6M solutions) \\
+Tasks & 5 MATH levels \\
+Validation & 32 problems per level \\
+Teacher round & 50 steps \\
+Training & 3{,}000 steps, batch size 32 \\
+Optimizer & AdamW, learning rate $10^{-5}$ \\
 Teachers & $\epsilon = 0.1$, $\tau = 0.01$, $\alpha = 0.1$, $K = 10$ \\
-Baseline & ordinary SFT: the same data sampled at random \\
-Test & MATH-500 every 200 steps; full MATH test (5{,}000 problems) at the end; 3 seeds per configuration \\
+Test & MATH-500, full MATH test \\
+Seeds & 3 per configuration \\
 \bottomrule
 \end{tabular}
 \end{table}

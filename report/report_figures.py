@@ -11,7 +11,6 @@ in gray), one per MATH level and one per addition task.
 Runs (3 seeds unless noted), all from runs/pgm/ except the reproduction (reproduction/runs/):
   - LLM teacher comparison: lr 1e-5, 20% warmup, 3,000 steps x 32 examples, teacher every 50 steps.
   - Ablations: the same settings with one change each (see the ablation table).
-  - Fixed level mixtures: 1,000 steps, 5% warmup, 2 seeds (research/sft_conclusion.md).
 """
 import json
 import os
@@ -495,12 +494,6 @@ def gain_by_step(names, step=200):
     return (mean[steps == step][0] - mean[0]) / (mean[-1] - mean[0])
 
 
-def level_accuracies(prefix, count=2):
-    """(seeds, 5) full-MATH-test accuracy per level, in percent."""
-    return np.array([[100 * FINAL[f"{prefix}_s{seed}"]["by_level"][f"L{level}"] for level in range(1, 6)]
-                     for seed in range(count)])
-
-
 def section_four_figure():
     """A section-4 figure: one plot across the column; finish_section_four puts the legend on top and sets the
     height."""
@@ -641,27 +634,21 @@ def table_reproduction():
         solved = [solved_round for _, _, solved_round in runs if solved_round is not None]
         name_tex = name.replace("ε", "$\\epsilon$")
         paper_tex = thousands(paper) if paper else "not solved"
-        if solved and len(solved) == len(runs):
-            each = ", ".join(thousands(value) for value in sorted(solved))
-            rows.append(f"{name_tex} & {thousands(round(np.mean(solved)))} & {each} & {paper_tex} \\\\")
-        else:
-            rows.append(f"{name_tex} & -- & not solved & {paper_tex} \\\\")
+        ours = thousands(round(np.mean(solved))) if solved and len(solved) == len(runs) else "not solved"
+        rows.append(f"{name_tex} & {ours} & {paper_tex} \\\\")
         if config == "sampling_abs":
             rows.append("\\midrule")
     write_table("table_reproduction", r"""
 \begin{table}[t]
 \caption{Reproduction of TSCL on LSTM addition (1 to 9 digits): teacher rounds until the validation accuracy
-reaches 99\%. Runs that did not reach it were stopped after 20{,}000 rounds (manual curriculum and uniform sampling:
-1 seed each). Paper: read off its Figure~3.}
+reaches 99\%. Ours: mean over the seeds (3 for Online $\epsilon$-greedy, 2 for the other teachers, 1 for the manual
+curriculum and uniform sampling), stopped after 20{,}000 rounds if not solved. Paper: read off its Figure~3.}
 \label{tab:reproduction}
 \centering
 \small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lrrr@{}}
+\begin{tabular}{lrr}
 \toprule
- & \multicolumn{2}{c}{Ours} & Paper \\
-\cmidrule(lr){2-3}
-Teacher & mean & each seed & \\
+Teacher & Ours & Paper \\
 \midrule
 """ + "\n".join(rows) + r"""
 \bottomrule
@@ -672,47 +659,22 @@ Teacher & mean & each seed & \\
 def table_llm_setup():
     write_table("table_llm_setup", r"""
 \begin{table}[t]
-\caption{Setup of TSCL for supervised fine-tuning (SFT) of an LLM on MATH.}
+\caption{Setup of TSCL for SFT on MATH.}
 \label{tab:llm-setup}
 \centering
 \small
-\begin{tabular}{@{}lp{0.72\columnwidth}@{}}
+\begin{tabular}{@{}ll@{}}
 \toprule
-Student & Qwen3-0.6B-Base, plain prompt (no chat template) \\
-Training data & DART-Math pool: about 1.6M correct solutions to the 7{,}500 MATH training problems, sampled from
-DeepSeekMath-7B-RL (about 200 per problem) \\
-Tasks & the 5 MATH difficulty levels \\
-Validation & 32 training problems per level held out with all their solutions; the same split in every run \\
-Round & 50 training steps; then $o_t(k)$ = accuracy (greedy decoding) on the 32 validation problems of level $k$ \\
-Training & 3{,}000 steps $\times$ 32 examples, AdamW, learning rate $10^{-5}$, 20\% warmup, cosine decay \\
+Student & Qwen3-0.6B-Base \\
+Training data & DART-Math pool (1.6M solutions) \\
+Tasks & 5 MATH levels \\
+Validation & 32 problems per level \\
+Teacher round & 50 steps \\
+Training & 3{,}000 steps, batch size 32 \\
+Optimizer & AdamW, learning rate $10^{-5}$ \\
 Teachers & $\epsilon = 0.1$, $\tau = 0.01$, $\alpha = 0.1$, $K = 10$ \\
-Baseline & ordinary SFT: the same data sampled at random \\
-Test & MATH-500 every 200 steps; full MATH test (5{,}000 problems) at the end; 3 seeds per configuration \\
-\bottomrule
-\end{tabular}
-\end{table}""")
-
-
-def table_paper_vs_ours():
-    base = 100 * FINAL["Qwen3-0.6B-Base"]["accuracy"]
-    write_table("table_paper_vs_ours", r"""
-\begin{table}[t]
-\caption{The conditions TSCL relies on, in the paper's setting and in ours.}
-\label{tab:paper-vs-ours}
-\centering
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{@{}lp{0.25\columnwidth}p{0.25\columnwidth}@{}}
-\toprule
- & Paper: LSTM, addition & Ours: LLM, MATH \\
-\midrule
-Student at the start & random weights, 0\% on every task & pretrained, """ + f"{base:.1f}" + r"""\% on the MATH test \\
-Tasks & 9 number lengths & 5 difficulty levels \\
-Tasks are learned & one after another & together, mostly in the first 200 steps \\
-Examples per round & 40{,}960 & 1{,}600 \\
-Rounds & 5{,}700 to 7{,}100 until solved & 60 \\
-Validation per task & about 455 & 32 \\
-Std.\ error of a score at 50\% & 2.3 points & 8.8 points \\
+Test & MATH-500, full MATH test \\
+Seeds & 3 per configuration \\
 \bottomrule
 \end{tabular}
 \end{table}""")
@@ -799,35 +761,6 @@ changes one setting. --: ordinary SFT does not depend on the setting (default: f
 Setting & Ordinary SFT & TSCL \\
 \midrule
 """ + "\n".join(body) + r"""
-\bottomrule
-\end{tabular}
-\end{table}""")
-
-
-def table_fixed_mixtures():
-    rows = []
-    base = FINAL["Qwen3-0.6B-Base"]
-    rows.append("base model & " + " & ".join(f"{100 * base['by_level'][f'L{level}']:.1f}" for level in range(1, 6))
-                + f" & {100 * base['accuracy']:.1f} \\\\")
-    rows.append("\\midrule")
-    for prefix, name in [("fixed_easy", "easy only (1--2)"), ("uniform", "uniform"),
-                         ("sft_proportional", "ordinary SFT"), ("fixed_hard", "hard only (4--5)")]:
-        per_level = level_accuracies(prefix).mean(axis=0)
-        overall = final_summary([f"{prefix}_s{seed}" for seed in range(2)])
-        rows.append(f"{name} & " + " & ".join(f"{value:.1f}" for value in per_level) + f" & {number(overall)} \\\\")
-    write_table("table_fixed_mixtures", r"""
-\begin{table}[t]
-\caption{Fixed mixes of levels (1{,}000 steps, 2 seeds): full MATH test accuracy (\%) per level and overall.
-Ordinary SFT samples levels in proportion to their size.}
-\label{tab:fixed-mixtures}
-\centering
-\small
-\setlength{\tabcolsep}{4pt}
-\begin{tabular}{lrrrrrc}
-\toprule
-Training levels & L1 & L2 & L3 & L4 & L5 & All \\
-\midrule
-""" + "\n".join(rows) + r"""
 \bottomrule
 \end{tabular}
 \end{table}""")
@@ -925,8 +858,7 @@ OUTPUTS = {
     "ablation_start": figure_ablation_start,
     **{name: (lambda name=name: figure_ablation(name)) for name in ABLATIONS},
     "table_reproduction": table_reproduction, "table_llm_setup": table_llm_setup,
-    "table_paper_vs_ours": table_paper_vs_ours, "table_llm_results": table_llm_results,
-    "table_ablations": table_ablations, "table_fixed_mixtures": table_fixed_mixtures,
+    "table_llm_results": table_llm_results, "table_ablations": table_ablations,
     "algorithm_tscl_sft": algorithm_tscl_sft, "figures": figures_include,
 }
 
