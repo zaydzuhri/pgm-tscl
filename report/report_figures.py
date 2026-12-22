@@ -281,12 +281,11 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
     span = np.arange(start, end + 1)
     warm = start - 100                                     # start the running estimates earlier, so Q has settled
     estimates = {}
-    q_value, naive = 0.0, {}
-    for block_start in range(warm, end + 1, window):       # Naive: one slope per block of K rounds, then the EMA
-        q_value = alpha * slope(block_start, block_start + window - 1) + (1 - alpha) * q_value
-        for t in range(block_start + window, block_start + 2 * window):
-            naive[t] = q_value
-    estimates["Naive"] = np.array([naive.get(t, np.nan) for t in span])
+    q_value, online = 0.0, {}
+    for t in range(warm, end + 1):                          # Online: EMA of the score changes
+        q_value = alpha * changes[t] + (1 - alpha) * q_value
+        online[t] = q_value
+    estimates["Online"] = np.array([online[t] for t in span])
     q_value, windowed = 0.0, {}
     for t in range(warm, end + 1):                          # Window: EMA of the slope over the last K scores
         q_value = alpha * slope(t - window + 1, t) + (1 - alpha) * q_value
@@ -299,18 +298,14 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
     figure, axes = plt.subplots(2, 3, figsize=(FULL, 2.45), sharey="row",
                                 gridspec_kw={"height_ratios": [1.1, 1]})
     zoom = np.arange(now - 44, now + 1)
-    for column, name in enumerate(["Naive", "Window", "Sampling"]):
+    for column, name in enumerate(["Online", "Window", "Sampling"]):
         axis = axes[0, column]
         style(axis)
         axis.scatter(zoom, scores[zoom], s=3.5, color=SECONDARY_INK, zorder=3, linewidths=0)
-        if name == "Naive":
-            for block, block_end in enumerate(range(now, now - 4 * window, -window)):
-                first = block_end - window + 1
-                axis.axvspan(first - 0.5, block_end + 0.5, color=TEAL, alpha=0.1 if block % 2 == 0 else 0.04,
-                             linewidth=0)
-                fit = np.polyfit(np.arange(first, block_end + 1), scores[first:block_end + 1], 1)
-                x = np.array([first, block_end])
-                axis.plot(x, np.polyval(fit, x), color=TEAL, linewidth=1.3, zorder=4)
+        if name == "Online":                                # each change, faded by its weight in the EMA
+            for back, t in enumerate(range(now, now - 25, -1)):
+                axis.plot([t, t], [scores[t - 1], scores[t]], color=TEAL, linewidth=2.2,
+                          alpha=max((1 - alpha) ** back, 0.12), zorder=4, solid_capstyle="butt")
         elif name == "Window":
             recent = np.arange(now - window + 1, now + 1)
             axis.scatter(recent, scores[recent], s=6, color=TEAL, zorder=4, linewidths=0)
@@ -320,7 +315,7 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
         else:
             drawn = random_generator.integers(now - window + 1, now + 1)
             for t in range(now - window + 1, now + 1):
-                axis.plot([t, t], [scores[t - 1], scores[t]], color=TEAL, linewidth=2.2 if t == drawn else 1.2,
+                axis.plot([t, t], [scores[t - 1], scores[t]], color=TEAL, linewidth=2.8 if t == drawn else 2.0,
                           alpha=1.0 if t == drawn else 0.3, zorder=4, solid_capstyle="butt")
         panel_title(axis, name)
         axis.set_xlim(zoom[0] - 1, zoom[-1] + 1)
@@ -329,8 +324,7 @@ def figure_teacher_mechanisms(run="reproduction/runs/online_greedy_abs_s0", task
         bottom = axes[1, column]
         style(bottom)
         bottom.plot(span, reference, color=SECONDARY_INK, linewidth=0.9, linestyle=(0, (3, 2)), zorder=3)
-        bottom.plot(span, estimates[name], color=TEAL, linewidth=0.9 if name == "Sampling" else 1.1, zorder=4,
-                    drawstyle="steps-post" if name == "Naive" else "default")
+        bottom.plot(span, estimates[name], color=TEAL, linewidth=0.9 if name == "Sampling" else 1.1, zorder=4)
         bottom.axhline(0, color=AXIS, linewidth=0.6, zorder=2)
         bottom.set_xlim(start, end)
         bottom.xaxis.set_major_locator(ticker.MultipleLocator(100))
@@ -507,34 +501,49 @@ def level_accuracies(prefix, count=2):
                      for seed in range(count)])
 
 
-def section_four_figure(height=1.85, plot_width=1.40):
-    """One plot with the same plot area in every section-4 figure (so they line up) and room for the legend on
-    the right, like the poster."""
-    width = COLUMN
-    left, bottom, top = 0.40, 0.3, 0.06                                       # inches
-    figure = plt.figure(figsize=(width, height))
-    axis = figure.add_axes([left / width, bottom / height, plot_width / width, (height - bottom - top) / height])
+def section_four_figure():
+    """A section-4 figure: one plot across the column; finish_section_four puts the legend on top and sets the
+    height."""
+    figure = plt.figure(figsize=(COLUMN, 3.0))
+    axis = figure.add_axes([0.1, 0.1, 0.8, 0.5])
     style(axis)
     steps_axis(axis)
     return figure, axis
 
 
-def right_legend(axis, title=None):
-    legend = axis.legend(loc="center left", bbox_to_anchor=(1.03, 0.5), fontsize=6.5, handlelength=1.3,
-                         handletextpad=0.4, labelspacing=0.3, borderaxespad=0, title=title, title_fontsize=6.5,
+def finish_section_four(figure, axis, name, columns=2, title=None, order=None, plot_height=1.65):
+    """Legend above the plot, spread over its full width (`columns` columns, filled column by column; `order`
+    reorders the entries), then the figure height is set so the plot area is plot_height inches tall whatever
+    the number of legend rows."""
+    left, right, bottom, top, gap = 0.40, 0.10, 0.30, 0.03, 0.06                # inches
+    width = COLUMN
+    handles, labels = axis.get_legend_handles_labels()
+    if order is not None:
+        handles, labels = [handles[index] for index in order], [labels[index] for index in order]
+
+    def place(height):
+        figure.set_size_inches(width, height)
+        axis.set_position([left / width, bottom / height, (width - left - right) / width, plot_height / height])
+
+    place(plot_height + 2.0)
+    legend = axis.legend(handles, labels, loc="lower left", bbox_to_anchor=(0, 1 + gap / plot_height, 1, 0),
+                         mode="expand", ncol=columns, fontsize=6.5, handlelength=1.6, handletextpad=0.4,
+                         labelspacing=0.3, columnspacing=1.0, borderaxespad=0, title=title, title_fontsize=6.5,
                          alignment="left")
     if title:
         legend.get_title().set_color(SECONDARY_INK)
-    figure = axis.figure
-    right = legend.get_window_extent(figure.canvas.get_renderer()).x1 / figure.dpi      # inches
-    if right > figure.get_figwidth() - 0.01:
-        print(f"  WARNING: the legend ends at {right:.2f} in, past the figure width {figure.get_figwidth():.2f} in")
+    extent = legend.get_window_extent(figure.canvas.get_renderer())
+    place(bottom + plot_height + gap + extent.height / figure.dpi + top)
+    extent = legend.get_window_extent(figure.canvas.get_renderer())
+    if extent.x1 / figure.dpi > width - 0.01 or extent.y1 / figure.dpi > figure.get_figheight():
+        print(f"  WARNING: the legend of {name} does not fit in the figure")
+    save(figure, name)
 
 
 def figure_ablation_start():
     """4.1: ordinary SFT, MATH-500 accuracy per level (3 seeds). The base model already solves part of every level,
     and every level gains in the first 200 steps (dashed line)."""
-    figure, axis = section_four_figure(plot_width=2.25)                        # short legend: a wider plot
+    figure, axis = section_four_figure()
     names = seeds(SFT_DEFAULT)
     for level in range(1, 6):
         steps, mean, error = eval_curve(names, value=lambda record, level=level: record["test_acc_by_level"][f"L{level}"])
@@ -543,8 +552,7 @@ def figure_ablation_start():
     axis.axvline(200, color=BASELINE_INK, linewidth=0.8, linestyle=(0, (3, 2)))
     axis.set_ylim(0, 100)
     label(axis, x="training step", y="MATH-500 accuracy (%)")
-    right_legend(axis)
-    save(figure, "ablation_start")
+    finish_section_four(figure, axis, "ablation_start", columns=5)
     print(f"  share of the MATH-500 gain reached at step 200: {100 * gain_by_step(names):.0f}%")
 
 
@@ -585,9 +593,11 @@ ABLATIONS = {   # figure: curves (legend label, run prefix, colour, line style);
 
 def figure_ablation(name):
     """MATH-500 accuracy during training (mean of the seeds, standard-error band); the legend gives the final
-    full-MATH-test accuracy (mean of the seeds)."""
+    full-MATH-test accuracy (mean of the seeds). With ordinary SFT and TSCL at several settings, the legend has
+    the SFT curves in its first column and the TSCL curves in its second."""
     figure, axis = section_four_figure()
-    for label_text, prefix, color, line_style in ABLATIONS[name]:
+    curves = ABLATIONS[name]
+    for label_text, prefix, color, line_style in curves:
         names = seeds(prefix)
         steps, mean, error = eval_curve(names)
         final, _, count = final_summary(names)
@@ -596,8 +606,10 @@ def figure_ablation(name):
         axis.plot(steps, mean, color=color, linewidth=1.1, linestyle=line_style, label=f"{label_text}: {note}")
     axis.set_ylim(25, 47)
     label(axis, x="training step", y="MATH-500 accuracy (%)")
-    right_legend(axis, title="full MATH test at the end")
-    save(figure, name)
+    paired = all(curve[0].startswith(("SFT,", "TSCL,")) for curve in curves)
+    order = ([index for index, curve in enumerate(curves) if curve[0].startswith("SFT,")]
+             + [index for index, curve in enumerate(curves) if curve[0].startswith("TSCL,")]) if paired else None
+    finish_section_four(figure, axis, name, title="full MATH test at the end", order=order)
 
 
 # ----------------------------------------------------------------------------- tables (booktabs, ICML style)
@@ -853,8 +865,9 @@ validation scores. The bars are a real task mix of the Window (Boltzmann) teache
 (paper): $M = 10$ steps of 4{,}096 examples. MATH (ours): $M = 50$ steps of 32 examples."""),
     ("teacher_mechanisms", True, r"""How each teacher estimates learning progress, shown on the 3-digit task of an LSTM
 addition run (Online $\epsilon$-greedy, seed 0). Top: the task's validation score and what each teacher uses at
-round 845 (dotted line in the bottom row). Naive: the slope of $K$ scores taken with the same task mix. Window: the
-slope of the last $K$ scores. Sampling: one of the last $K$ score changes, drawn at random (dark). Bottom: each
+round 845 (dotted line in the bottom row). Online: a moving average of the score changes with exponentially
+decaying weights (fading bars). Window: the slope of the last $K$ scores. Sampling: one of the last $K$ score
+changes, drawn at random (dark bar). Bottom: each
 teacher's estimate, computed from this run's scores, against the slope of the learning curve (dashed,
 least-squares fit over 41 rounds)."""),
     ("reproduction_task_mix", False, r"""The curriculum found by the Sampling teacher on LSTM addition (seed 0, first

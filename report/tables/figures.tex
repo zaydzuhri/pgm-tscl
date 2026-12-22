@@ -24,8 +24,9 @@ validation scores. The bars are a real task mix of the Window (Boltzmann) teache
 \includegraphics[width=\textwidth]{figures/teacher_mechanisms.pdf}
 \caption{How each teacher estimates learning progress, shown on the 3-digit task of an LSTM
 addition run (Online $\epsilon$-greedy, seed 0). Top: the task's validation score and what each teacher uses at
-round 845 (dotted line in the bottom row). Naive: the slope of $K$ scores taken with the same task mix. Window: the
-slope of the last $K$ scores. Sampling: one of the last $K$ score changes, drawn at random (dark). Bottom: each
+round 845 (dotted line in the bottom row). Online: a moving average of the score changes with exponentially
+decaying weights (fading bars). Window: the slope of the last $K$ scores. Sampling: one of the last $K$ score
+changes, drawn at random (dark bar). Bottom: each
 teacher's estimate, computed from this run's scores, against the slope of the learning curve (dashed,
 least-squares fit over 41 rounds).}
 \label{fig:teacher-mechanisms}
