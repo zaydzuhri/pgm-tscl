@@ -1,5 +1,6 @@
 \begin{algorithm}[t]
-\caption{Batch TSCL for SFT of an LLM}
+\caption{Batch TSCL for SFT of an LLM. Window uses the slope of the last $K$ scores as $r_t(k)$. Sampling keeps
+the last $K$ rewards of each task and sets $Q(k)$ to one of them, drawn at random, before each choice.}
 \label{alg:tscl-sft}
 \begin{algorithmic}
 \REQUIRE student $\theta$; tasks $k = 1, \dots, N$ with training data $\mathcal{D}_k$ and validation problems
@@ -12,8 +13,8 @@ $\mathcal{V}_k$; round length $M$; batch size $B$; teacher (Online, Window or Sa
 \STATE update $\theta$ with AdamW on their mean token loss
 \ENDFOR
 \STATE $o_t(k) \leftarrow$ accuracy of $\theta$ on $\mathcal{V}_k$ (greedy decoding) for every $k$
-\STATE $r_t(k) \leftarrow o_t(k) - o_{t-1}(k)$ \COMMENT{Window: slope of the last $K$ scores}
-\STATE $Q(k) \leftarrow \alpha\, r_t(k) + (1 - \alpha)\, Q(k)$ \COMMENT{Sampling: keeps the last $K$ rewards}
+\STATE $r_t(k) \leftarrow o_t(k) - o_{t-1}(k)$
+\STATE $Q(k) \leftarrow \alpha\, r_t(k) + (1 - \alpha)\, Q(k)$
 \ENDFOR
 \end{algorithmic}
 \end{algorithm}
