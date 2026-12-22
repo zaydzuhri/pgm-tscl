@@ -1,0 +1,20 @@
+\begin{table}[t]
+\caption{Fixed mixes of levels (1{,}000 steps, 2 seeds): full MATH test accuracy (\%) per level and overall.
+Ordinary SFT samples levels in proportion to their size.}
+\label{tab:fixed-mixtures}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrc}
+\toprule
+Training levels & L1 & L2 & L3 & L4 & L5 & All \\
+\midrule
+base model & 57.2 & 42.5 & 30.2 & 19.3 & 8.1 & 26.2 \\
+\midrule
+easy only (1--2) & 78.3 & 61.1 & 45.8 & 30.2 & 13.4 & $39.0 \pm 0.7$ \\
+uniform & 80.8 & 62.2 & 48.4 & 33.5 & 15.0 & $41.2 \pm 0.3$ \\
+ordinary SFT & 78.7 & 61.7 & 49.1 & 34.3 & 15.7 & $41.5 \pm 0.4$ \\
+hard only (4--5) & 77.9 & 60.5 & 49.2 & 35.0 & 16.5 & $41.6 \pm 0.1$ \\
+\bottomrule
+\end{tabular}
+\end{table}

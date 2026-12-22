@@ -1,0 +1,37 @@
+\begin{table}[t]
+\caption{Ablations: full MATH test accuracy (\%) after 3{,}000 steps, mean of 3 seeds $\pm$ standard error
+(\textsuperscript{1}: 1 seed). TSCL is Online with a Boltzmann policy. Default: teacher every 50 steps (60 rounds),
+batch size 32, the 5 levels as tasks, validation accuracy as the score, 32 validation problems per level. Each block
+changes one setting. --: ordinary SFT does not depend on the setting (default: first row).}
+\label{tab:ablations}
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+Setting & Ordinary SFT & TSCL \\
+\midrule
+Default & $42.1 \pm 0.1$ & $42.2 \pm 0.4$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Teacher acts every (steps)}} \\
+\quad 10 (300 rounds) & -- & $41.9$\textsuperscript{1} \\
+\quad 100 (30 rounds) & -- & $42.0 \pm 0.2$ \\
+\quad 200 (15 rounds) & -- & $41.9 \pm 0.2$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Batch size (examples per step)}} \\
+\quad 64 & $43.3 \pm 0.2$ & $43.2 \pm 0.3$ \\
+\quad 128 & $43.9 \pm 0.1$ & $44.0 \pm 0.2$ \\
+\quad 256 & $44.3 \pm 0.0$ & $44.4 \pm 0.2$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Tasks}} \\
+\quad 7 subjects & -- & $42.4 \pm 0.2$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Teacher's score}} \\
+\quad accuracy and loss & -- & $41.8 \pm 0.1$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Validation problems per level, every 100 steps}} \\
+\quad 32 & $42.1 \pm 0.1$ & $42.0 \pm 0.2$ \\
+\quad 128 & $42.6 \pm 0.1$ & $41.8 \pm 0.4$ \\
+\quad 256 & $42.1 \pm 0.1$ & $41.7 \pm 0.1$ \\
+\bottomrule
+\end{tabular}
+\end{table}

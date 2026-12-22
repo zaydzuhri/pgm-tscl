@@ -1,0 +1,19 @@
+\begin{algorithm}[t]
+\caption{Batch TSCL for SFT of an LLM}
+\label{alg:tscl-sft}
+\begin{algorithmic}
+\REQUIRE student $\theta$; tasks $k = 1, \dots, N$ with training data $\mathcal{D}_k$ and validation problems
+$\mathcal{V}_k$; round length $M$; batch size $B$; teacher (Online, Window or Sampling) with policy $\pi$
+\STATE $o_0(k) \leftarrow$ accuracy of $\theta$ on $\mathcal{V}_k$ for every $k$; \ $Q(k) \leftarrow 0$
+\FOR{$t = 1, \dots, T$}
+\STATE $a_t \leftarrow \pi(|Q|)$ \COMMENT{task mix: $\epsilon$-greedy or Boltzmann}
+\FOR{$m = 1, \dots, M$}
+\STATE draw $B$ examples: task $k \sim a_t$, then an example from $\mathcal{D}_k$
+\STATE update $\theta$ with AdamW on their mean token loss
+\ENDFOR
+\STATE $o_t(k) \leftarrow$ accuracy of $\theta$ on $\mathcal{V}_k$ (greedy decoding) for every $k$
+\STATE $r_t(k) \leftarrow o_t(k) - o_{t-1}(k)$ \COMMENT{Window: slope of the last $K$ scores}
+\STATE $Q(k) \leftarrow \alpha\, r_t(k) + (1 - \alpha)\, Q(k)$ \COMMENT{Sampling: keeps the last $K$ rewards}
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}

@@ -1,0 +1,28 @@
+\begin{table}[t]
+\caption{Accuracy (\%) after 3{,}000 steps of SFT, mean of 3 seeds $\pm$ standard error. Top: all of MATH (full
+test: 5{,}000 problems; MATH-500: 500). Bottom: training and testing on Algebra only (Algebra problems of the full
+test: 1{,}187; of MATH-500: 124).}
+\label{tab:llm-results}
+\centering
+\small
+\begin{tabular}{lcc}
+\toprule
+Teacher & Full MATH test & MATH-500 \\
+\midrule
+base model & $26.2$ & $27.2$ \\
+\midrule
+ordinary SFT & $42.1 \pm 0.1$ & $42.2 \pm 1.5$ \\
+\midrule
+Online, $\epsilon$-greedy & $42.0 \pm 0.5$ & $41.1 \pm 1.2$ \\
+Online, Boltzmann & $42.2 \pm 0.4$ & $42.1 \pm 0.5$ \\
+Window, $\epsilon$-greedy & $40.9 \pm 0.4$ & $39.9 \pm 0.7$ \\
+Window, Boltzmann & $41.7 \pm 0.3$ & $40.0 \pm 0.1$ \\
+Sampling & $41.8 \pm 0.2$ & $39.7 \pm 0.8$ \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Algebra only}} \\
+base model & $40.4$ & $42.7$ \\
+ordinary SFT & $65.2 \pm 0.7$ & $60.5 \pm 1.2$ \\
+Online, Boltzmann & $65.3 \pm 0.6$ & $58.6 \pm 0.7$ \\
+\bottomrule
+\end{tabular}
+\end{table}

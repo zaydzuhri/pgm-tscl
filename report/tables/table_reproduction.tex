@@ -1,0 +1,25 @@
+\begin{table}[t]
+\caption{Reproduction of TSCL on LSTM addition (1 to 9 digits): teacher rounds until the validation accuracy
+reaches 99\%. Runs that did not reach it were stopped after 20{,}000 rounds (manual curriculum and uniform sampling:
+1 seed each). Paper: read off its Figure~3.}
+\label{tab:reproduction}
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Ours} & Paper \\
+\cmidrule(lr){2-3}
+Teacher & mean & each seed & \\
+\midrule
+Online, $\epsilon$-greedy & 4{,}902 & 4{,}476, 4{,}543, 5{,}686 & 5{,}700 \\
+Online, Boltzmann & 6{,}089 & 5{,}991, 6{,}187 & 6{,}300 \\
+Window, $\epsilon$-greedy & 7{,}668 & 7{,}149, 8{,}187 & 7{,}000 \\
+Window, Boltzmann & 6{,}452 & 4{,}507, 8{,}396 & 7{,}100 \\
+Sampling & 6{,}748 & 4{,}749, 8{,}748 & 6{,}500 \\
+\midrule
+Manual curriculum & -- & not solved & 14{,}700 \\
+Uniform sampling & -- & not solved & not solved \\
+\bottomrule
+\end{tabular}
+\end{table}

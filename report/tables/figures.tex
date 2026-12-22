@@ -1,0 +1,121 @@
+% Figure environments with draft captions (needs \usepackage{graphicx}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/pomdp.pdf}
+\caption{(a) TSCL as a POMDP. The student's state $s_t$ (its weights) is hidden. The teacher chooses the
+task mix $a_t$ and observes the student's score on every task, $o_t$. The reward is the change of the scores.
+(b) An ideal teacher would keep a belief over the student's state. TSCL keeps only an estimate $Q_t(k)$ of each
+task's learning progress.}
+\label{fig:pomdp}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/batch_round.pdf}
+\caption{One round of batch TSCL. The teacher turns its estimates $Q$ into a task mix $a_t$, the
+student trains $M$ steps on the mixture of the tasks' data, and the teacher updates $Q$ with the change of the
+validation scores. The bars are a real task mix of the Window (Boltzmann) teacher over the 5 MATH levels.}
+\label{fig:batch-round}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/teacher_mechanisms.pdf}
+\caption{How each teacher estimates learning progress, shown on the 3-digit task of an LSTM
+addition run (Online $\epsilon$-greedy, seed 0). Top: the task's validation score and what each teacher uses at
+round 845 (dotted line in the bottom row). Bottom: each teacher's estimate, computed from this run's scores, against
+the slope of the learning curve (dashed, least-squares fit over 41 rounds).}
+\label{fig:teacher-mechanisms}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/policies.pdf}
+\caption{From learning progress to sampling probabilities, for the $|Q|$ of the Online teacher after
+round 5 of a MATH run. $\epsilon$-greedy gives $\epsilon/N$ to every task and the remaining $1-\epsilon$ to the task
+with the largest $|Q|$. Boltzmann samples in proportion to $\exp(|Q(k)|/\tau)$.}
+\label{fig:policies}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/reproduction_convergence.pdf}
+\caption{Our reproduction on LSTM addition: validation accuracy over all 9 tasks,
+mean over seeds, moving average over 101 rounds. A run stops when it reaches 99\% (dotted line), and its last value
+is carried forward.}
+\label{fig:reproduction-convergence}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/reproduction_task_mix.pdf}
+\caption{The curriculum found by the Sampling teacher on LSTM addition (seed 0, first
+7{,}500 rounds). Top: share of each number length in the training data (moving average over 150 rounds). Bottom:
+validation accuracy on each number length.}
+\label{fig:reproduction-task-mix}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/llm_teachers.pdf}
+\caption{All teachers against ordinary SFT on MATH, mean of 3 seeds $\pm$ standard error, every 200
+steps from the base model (step 0). (a) 160 training problems (32 per level). (b) The 160 validation problems the
+teachers score. (c) MATH-500.}
+\label{fig:llm-teachers}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/llm_teacher_view.pdf}
+\caption{The Window (Boltzmann) teacher on MATH (seed 0). Top: share of each level in the
+training data, changed every 50 steps. Bottom: what the teacher observes, the accuracy on the 32 validation problems
+of each level.}
+\label{fig:llm-teacher-view}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/llm_algebra.pdf}
+\caption{Training and testing on Algebra only, with the 5 levels of Algebra as tasks: accuracy on
+the 124 Algebra problems of MATH-500, mean of 3 seeds $\pm$ standard error.}
+\label{fig:llm-algebra}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_start.pdf}
+\caption{The student does not start from zero. MATH-500 accuracy per level of ordinary SFT
+(3 seeds). The base model already solves part of every level, and most of the gain of 3{,}000 steps is reached by
+step 200 (dashed line).}
+\label{fig:ablation-start}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_data.pdf}
+\caption{The teacher sees few rounds. Full MATH test after 3{,}000 steps, mean of 3 seeds $\pm$
+standard error (hollow marker: 1 seed). (a) TSCL with the teacher acting every 10 to 200 steps (300 to 15 rounds);
+the band is ordinary SFT. (b) Larger batches, so more examples per round.}
+\label{fig:ablation-data}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_transfer.pdf}
+\caption{Levels are not separate tasks. (a) Fixed mixes of levels (1{,}000 steps, 2 seeds):
+accuracy per test level minus ordinary SFT. Training only on levels 4--5 stays within about 1 point of ordinary SFT
+on levels 1--2, while training only on levels 1--2 loses 3 to 4 points on levels 3--4. (b) TSCL with the 7 subjects
+as tasks instead of the 5 levels (3 seeds; the band is ordinary SFT).}
+\label{fig:ablation-transfer}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_noise.pdf}
+\caption{Accuracy is a noisy signal (TSCL Online Boltzmann, teacher every 100 steps, 3 seeds).
+(a) Standard deviation and average of the change of a level's validation score between rounds, after step 200,
+against the number of validation problems per level $n$. The dashed line falls as $1/\sqrt{n}$. (b) Full MATH test
+after 3{,}000 steps. Ordinary SFT is trained on the same split (the validation problems are removed from training).}
+\label{fig:ablation-noise}
+\end{figure}
