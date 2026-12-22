@@ -80,7 +80,7 @@ step 200 (dashed line).}
 \centering
 \includegraphics[width=\columnwidth]{figures/ablation_frequency.pdf}
 \caption{How often the teacher acts: every 10, 50, 100 or 200 steps (300, 60, 30 or 15
-rounds). MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps.}
+rounds). MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps. The y-axis starts at 35\%. At step 0 (the base model), MATH-500 accuracy is about 27\%.}
 \label{fig:ablation-frequency}
 \end{figure}
 
@@ -89,7 +89,7 @@ rounds). MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full M
 \includegraphics[width=\columnwidth]{figures/ablation_batch.pdf}
 \caption{Batch size 32 to 256, so 1{,}600 to 12{,}800 examples per round (teacher every 50
 steps). Solid: ordinary SFT. Dashed: TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full
-MATH test after 3{,}000 steps.}
+MATH test after 3{,}000 steps. The y-axis starts at 35\%. At step 0 (the base model), MATH-500 accuracy is about 27\%.}
 \label{fig:ablation-batch}
 \end{figure}
 
@@ -97,7 +97,7 @@ MATH test after 3{,}000 steps.}
 \centering
 \includegraphics[width=\columnwidth]{figures/ablation_tasks.pdf}
 \caption{The 5 levels or the 7 subjects as the teacher's tasks. MATH-500 accuracy, mean of 3
-seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps.}
+seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps. The y-axis starts at 35\%. At step 0 (the base model), MATH-500 accuracy is about 27\%.}
 \label{fig:ablation-tasks}
 \end{figure}
 
@@ -105,7 +105,7 @@ seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps.}
 \centering
 \includegraphics[width=\columnwidth]{figures/ablation_score.pdf}
 \caption{The teacher's score: validation accuracy, or validation accuracy plus validation loss.
-MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps.}
+MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps. The y-axis starts at 35\%. At step 0 (the base model), MATH-500 accuracy is about 27\%.}
 \label{fig:ablation-score}
 \end{figure}
 
@@ -114,6 +114,6 @@ MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test 
 \includegraphics[width=\columnwidth]{figures/ablation_validation_size.pdf}
 \caption{32, 128 or 256 validation problems per level (teacher every 100 steps). The
 validation problems are removed from training, so ordinary SFT is rerun for each size. Solid: ordinary SFT. Dashed:
-TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps.}
+TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH test after 3{,}000 steps. The y-axis starts at 35\%. At step 0 (the base model), MATH-500 accuracy is about 27\%.}
 \label{fig:ablation-validation-size}
 \end{figure}

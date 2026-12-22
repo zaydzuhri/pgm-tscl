@@ -604,7 +604,8 @@ def figure_ablation(name):
         note = f"{final:.1f}%" + (f" ({count} seed{'s' if count > 1 else ''})" if count < 3 else "")
         axis.fill_between(steps, mean - error, mean + error, color=color, alpha=0.13, linewidth=0)
         axis.plot(steps, mean, color=color, linewidth=1.1, linestyle=line_style, label=f"{label_text}: {note}")
-    axis.set_ylim(25, 47)
+    axis.set_ylim(35, 46)                     # cut: step 0 (the base model, about 27%) is below the axis
+    axis.set_yticks([35, 40, 45])
     label(axis, x="training step", y="MATH-500 accuracy (%)")
     paired = all(curve[0].startswith(("SFT,", "TSCL,")) for curve in curves)
     order = ([index for index, curve in enumerate(curves) if curve[0].startswith("SFT,")]
@@ -902,6 +903,8 @@ TSCL. MATH-500 accuracy, mean of 3 seeds $\pm$ standard error. Legend: full MATH
 def figures_include():
     blocks = []
     for name, wide, caption in FIGURES:
+        if name in ABLATIONS:
+            caption += " The y-axis starts at 35\\%. At step 0 (the base model), MATH-500 accuracy is about 27\\%."
         environment = "figure*" if wide else "figure"
         width = "\\textwidth" if wide else "\\columnwidth"
         blocks.append(f"""\\begin{{{environment}}}[t]
