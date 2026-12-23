@@ -145,7 +145,10 @@ def style(axis, grid=True):
     for side in ("left", "bottom"):
         axis.spines[side].set_color(AXIS)
     axis.tick_params(colors=SECONDARY_INK, labelcolor=SECONDARY_INK)
-    axis.grid(grid, color=GRID, linewidth=0.5)
+    if grid:
+        axis.grid(True, color=GRID, linewidth=0.5)
+    else:
+        axis.grid(False)
     axis.set_axisbelow(True)
 
 
@@ -464,6 +467,45 @@ def figure_llm_teacher_view(run="tscl_window_boltzmann_every50_s0"):
                handlelength=1.0, borderaxespad=0.2)
     figure.tight_layout(pad=0.3, h_pad=0.4)
     save(figure, "llm_teacher_view")
+
+
+TASK_MIX_PANELS = [   # (run prefix, title) on a 2 x 3 grid: ordinary SFT and Sampling, then Online and Window
+    ("sft_proportional_3000", "ordinary SFT"), ("tscl_online_greedy_every50", "Online, ε-greedy"),
+    ("tscl_window_greedy_every50", "Window, ε-greedy"), ("tscl_sampling_every50", "Sampling"),
+    ("tscl_online_boltzmann_every50", "Online, Boltzmann"), ("tscl_window_boltzmann_every50", "Window, Boltzmann"),
+]
+
+
+def task_mix(run):
+    """The logged level mix a_t (every 10 steps from step 10), with the first one repeated at step 0.
+    Returns steps (T,) and probs (T, 5)."""
+    train = [record for record in read_log(run) if record["type"] == "train" and "probs" in record]
+    steps = np.array([0] + [record["step"] for record in train])
+    probs = np.array([train[0]["probs"]] + [record["probs"] for record in train])       # (T, 5)
+    return steps, probs
+
+
+def figure_llm_task_mix(seed=0):
+    """The level mix chosen by every teacher (and the fixed mix of ordinary SFT), seed 0."""
+    figure, axes = plt.subplots(2, 3, figsize=(FULL, 2.75), sharex=True, sharey=True)
+    for axis, (prefix, title) in zip(axes.flat, TASK_MIX_PANELS):
+        steps, probs = task_mix(f"{prefix}_s{seed}")
+        style(axis, grid=False)
+        axis.stackplot(steps, probs.T, colors=LEVEL_COLORS, step="post", linewidth=0, alpha=STACK_ALPHA,
+                       labels=[f"level {level}" for level in range(1, 6)])
+        steps_axis(axis)
+        axis.set_ylim(0, 1)
+        axis.set_yticks([0, 0.5, 1], ["0", "0.5", "1"])
+        panel_title(axis, title)
+    for axis in axes[1]:
+        label(axis, x="training step")
+    for axis in axes[:, 0]:
+        label(axis, y="share of each level")
+    handles, labels = axes[0, 0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="upper center", ncol=5, bbox_to_anchor=(0.5, 1.0), fontsize=7,
+                  handlelength=1.2, columnspacing=1.6)
+    figure.tight_layout(pad=0.3, h_pad=0.7, w_pad=1.2, rect=(0, 0, 1, 0.93))
+    save(figure, "llm_task_mix")
 
 
 def figure_llm_algebra():
@@ -811,6 +853,8 @@ validation accuracy on each number length."""),
     ("llm_teachers", True, r"""All teachers against ordinary SFT on MATH, mean of 3 seeds $\pm$ standard error.
 (a) Training loss (mean token loss of each batch, moving average over 200 steps). (b) Validation loss on the 160
 validation problems the teachers score, from step 0. (c) MATH-500 accuracy every 200 steps, from step 0."""),
+    ("llm_task_mix", True, r"""The mix of levels in the training data chosen by each teacher (seed 0), changed every 50
+steps. Ordinary SFT samples the levels in proportion to their size."""),
     ("llm_teacher_view", False, r"""The Window (Boltzmann) teacher on MATH (seed 0). Top: share of each level in the
 training data, changed every 50 steps. Bottom: what the teacher observes, the accuracy on the 32 validation problems
 of each level."""),
@@ -854,7 +898,8 @@ def figures_include():
 OUTPUTS = {
     "pomdp": figure_pomdp, "batch_round": figure_batch_round, "teacher_mechanisms": figure_teacher_mechanisms,
     "reproduction_task_mix": figure_reproduction_task_mix, "llm_teachers": figure_llm_teachers,
-    "llm_teacher_view": figure_llm_teacher_view, "llm_algebra": figure_llm_algebra,
+    "llm_task_mix": figure_llm_task_mix, "llm_teacher_view": figure_llm_teacher_view,
+    "llm_algebra": figure_llm_algebra,
     "ablation_start": figure_ablation_start,
     **{name: (lambda name=name: figure_ablation(name)) for name in ABLATIONS},
     "table_reproduction": table_reproduction, "table_llm_setup": table_llm_setup,
